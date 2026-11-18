@@ -351,9 +351,15 @@ struct VfkSPol
     int zpmz_cislo_mereni = 0;   // CISLO_ZPMZ_MER
 };
 
+// Both coordinate sets of the points: the measured position (SPOL) and the
+// image of the point in the map (SOBR). Where the map is not as accurate as
+// the measurement (e.g. KMD, digitised maps) the two differ, and the list of
+// coordinates of a geometric plan has to show both. SOBR is therefore kept
+// here AND in VfkGraphics (where it is needed to draw the lines).
 struct VfkNewCoordinates
 {
-    std::vector<VfkSPol> spol;
+    std::vector<VfkSPol> spol;   // souřadnice polohy (měřené), kk 1-3
+    std::vector<VfkSObr> sobr;   // souřadnice obrazu v mapě, kk 4-8
 
     // only the points created by this change (STAV_DAT = 2, "pořizován")
     std::vector<VfkSPol> newPoints() const
@@ -363,6 +369,24 @@ struct VfkNewCoordinates
             if (p.stav_dat == 2)
                 out.push_back(p);
         return out;
+    }
+
+    std::vector<VfkSObr> newMapPoints() const
+    {
+        std::vector<VfkSObr> out;
+        for (const auto &p : sobr)
+            if (p.stav_dat == 2)
+                out.push_back(p);
+        return out;
+    }
+
+    // SOBR point with the same number as the given SPOL point, or nullptr
+    const VfkSObr *mapPointOf(const VfkSPol &p) const
+    {
+        for (const auto &o : sobr)
+            if (o.ku == p.ku && o.zpmz == p.zpmz && o.tl == p.tl && o.cb == p.cb)
+                return &o;
+        return nullptr;
     }
 };
 

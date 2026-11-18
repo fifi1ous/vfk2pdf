@@ -47,7 +47,13 @@ QHash<QString, BlockParser> buildParsers(VfkData &d)
 
     return {
         // 1. graphics
-        {"SOBR",    makeParser(SOBR_MAP,   g.sobr)},
+        // SOBR goes to graphics (lines are drawn from it) and to new coordinates
+        // (the coordinate list shows map image coordinates next to measured ones)
+        {"SOBR",    [sobrG = makeParser(SOBR_MAP, g.sobr),
+                     sobrC = makeParser(SOBR_MAP, c.sobr)](const VfkRawBlock &blk, const QStringList &vals) {
+                        sobrG(blk, vals);
+                        sobrC(blk, vals);
+                    }},
         {"SBP",     makeParser(SBP_MAP,    g.sbp)},
         {"SBM",     makeParser(SBM_MAP,    g.sbm)},
         {"HP",      makeParser(HP_MAP,     g.hp)},
@@ -277,7 +283,8 @@ bool ProcessVFK::exportJson(const QString &filePath)
 
     // every data block into its group
     for (const auto &[code, block] : data.raw)
-        groups[vfkGroupOf(code)][code] = blockToJson(block);
+        for (VfkGroup g : vfkGroupsOf(code))
+            groups[g][code] = blockToJson(block);
 
     QJsonObject root;
     for (VfkGroup g : {VfkGroup::Graphics, VfkGroup::Vymera, VfkGroup::Bpej,

@@ -12,6 +12,7 @@
 #include <functional>
 #include <unordered_map>
 #include <QHash>
+#include <QList>
 #include <QString>
 #include "structures.h"
 
@@ -320,6 +321,8 @@ inline const FieldMap<VfkNzml> NZML_MAP = {
 // ===========================================================================
 // Which group every block code belongs to (used also for untyped blocks,
 // e.g. code lists, so they end up in a sensible group in the export).
+// vfkGroupOf() gives the main group; vfkGroupsOf() all groups the block
+// appears in (SOBR is both in Graphics and in NewCoordinates).
 // ===========================================================================
 inline VfkGroup vfkGroupOf(const QString &blockCode)
 {
@@ -352,6 +355,14 @@ inline VfkGroup vfkGroupOf(const QString &blockCode)
         {"TYPRIZ", VfkGroup::AuthorChange},
     };
     return groups.value(blockCode, VfkGroup::Other);
+}
+
+inline QList<VfkGroup> vfkGroupsOf(const QString &blockCode)
+{
+    QList<VfkGroup> out{vfkGroupOf(blockCode)};
+    if (blockCode == QLatin1String("SOBR"))
+        out << VfkGroup::NewCoordinates;
+    return out;
 }
 
 inline QString vfkGroupName(VfkGroup g)

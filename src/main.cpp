@@ -43,7 +43,7 @@ void title(QTextStream &out, const QString &t)
 void blockCounts(QTextStream &out, VfkGroup group)
 {
     for (const auto &[code, block] : ProcessVFK::getData().raw)
-        if (vfkGroupOf(code) == group)
+        if (vfkGroupsOf(code).contains(group))
             out << "  " << qSetFieldWidth(8) << Qt::left << code << qSetFieldWidth(0)
                 << block.rows.size() << " řádků\n";
 }
@@ -119,14 +119,35 @@ int main(int argc, char *argv[])
     out << "  hranice BPEJ: " << bp.hbpej.size() << ", označení BPEJ: " << bp.obpej.size() << "\n";
 
     // ---------------------------------------------------------------- 4.
+    // measured position (SPOL) next to the image in the map (SOBR) of every point
     const VfkNewCoordinates &c = ProcessVFK::getNewCoordinates();
     title(out, QStringLiteral("4. Nové souřadnice"));
-    out << "  " << qSetFieldWidth(12) << Qt::left << "číslo bodu" << qSetFieldWidth(12) << Qt::right
-        << "Y" << "X" << qSetFieldWidth(5) << "kk" << qSetFieldWidth(0) << "  stav\n";
-    for (const VfkSPol &p : c.spol)
-        out << "  " << qSetFieldWidth(12) << Qt::left << p.cb_uplne << qSetFieldWidth(12) << Qt::right
-            << QString::number(p.y, 'f', 2) << QString::number(p.x, 'f', 2)
-            << qSetFieldWidth(5) << p.kk << qSetFieldWidth(0) << Qt::left << "  " << stav(p.stav_dat) << "\n";
+    blockCounts(out, VfkGroup::NewCoordinates);
+    out << "  " << qSetFieldWidth(12) << Qt::left << "číslo bodu" << qSetFieldWidth(0)
+        << "  poloha (SPOL)                 obraz v mapě (SOBR)           rozdíl\n";
+    auto yx = [](double y, double x, short kk) {
+        return QStringLiteral("%1 %2 %3").arg(y, 10, 'f', 2).arg(x, 11, 'f', 2).arg(kk, 3);
+    };
+    QList<long long> printed;
+    for (const VfkSPol &p : c.spol) {
+        const VfkSObr *o = c.mapPointOf(p);
+        out << "  " << qSetFieldWidth(12) << Qt::left << p.cb_uplne << qSetFieldWidth(0)
+            << "  " << yx(p.y, p.x, p.kk) << "    "
+            << (o ? yx(o->y, o->x, o->kk) : QString(28, QLatin1Char(' ')));
+        if (o) {
+            printed << o->id;
+            const double dy = p.y - o->y, dx = p.x - o->x;
+            out << (qFuzzyIsNull(dy) && qFuzzyIsNull(dx)
+                        ? QStringLiteral("   shodné")
+                        : QStringLiteral("   dY %1 dX %2").arg(dy, 0, 'f', 2).arg(dx, 0, 'f', 2));
+        }
+        out << "  " << stav(p.stav_dat) << "\n";
+    }
+    for (const VfkSObr &o : c.sobr)   // map points without a measured position
+        if (!printed.contains(o.id))
+            out << "  " << qSetFieldWidth(12) << Qt::left << o.cb_uplne << qSetFieldWidth(0)
+                << "  " << QString(28, QLatin1Char(' ')) << "    " << yx(o.y, o.x, o.kk)
+                << "  " << stav(o.stav_dat) << "\n";
 
     // ---------------------------------------------------------------- other
     bool anyOther = false;
