@@ -1,0 +1,12 @@
+# Build output
+build/
+build-*/
+out/
+cmake-build-*/
+
+# Qt Creator / IDE
+CMakeLists.txt.user*
+.qtc_clangd/
+.vs/
+.vscode/
+.idea/
