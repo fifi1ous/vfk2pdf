@@ -9,10 +9,23 @@ find_package(Qt6 REQUIRED COMPONENTS Core)
 
 add_executable(load_vfk
     src/main.cpp
-    src/processvfk.h
-    src/processvfk.cpp
+
+    # structures
     src/structures.h
+    src/DesignConfig/popispole.h
+
+    # maps
     src/vfk_maps.h
+
+    # headers
+    src/processvfk.h
+    src/layoutexporter.h
+    src/vfktablebuilder.h
+
+    # cpp
+    src/processvfk.cpp
+    src/layoutexporter.cpp
+    src/vfktablebuilder.cpp
 )
 
 target_include_directories(load_vfk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

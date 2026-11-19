@@ -11,3 +11,6 @@ CMakeLists.txt.user*
 .vscode/
 .idea/
 .qtcreator/
+
+# Documentatio
+.pdf/
