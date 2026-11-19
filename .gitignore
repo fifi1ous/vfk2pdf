@@ -10,4 +10,4 @@ CMakeLists.txt.user*
 .vs/
 .vscode/
 .idea/
-.qtcreator
+.qtcreator/
