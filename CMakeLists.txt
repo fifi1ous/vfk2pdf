@@ -13,6 +13,7 @@ add_executable(load_vfk
     # structures
     src/structures.h
     src/DesignConfig/popispole.h
+    src/DesignConfig/seznamsouradnic.h
 
     # maps
     src/vfk_maps.h
