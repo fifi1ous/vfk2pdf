@@ -4,10 +4,13 @@
 #include <QDebug>
 #include <QFile>
 #include <QJsonDocument>
+#include <algorithm>
 #include <cmath>
 
+#include "DesignConfig/grafika.h"
 #include "DesignConfig/popispole.h"
 #include "DesignConfig/seznamsouradnic.h"
+#include "vfkdrawingbuilder.h"
 #include "vfktablebuilder.h"
 
 namespace {
@@ -113,6 +116,90 @@ QJsonObject tableBlock(const Design &d, const SeznamSouradnicData &table, double
     };
 }
 
+QJsonArray colorToJson(const GrafikaColor &c)
+{
+    return {c.r, c.g, c.b};
+}
+
+// největší měřítko (nejmenší jmenovatel) ze seznamu, při kterém se rozsah
+// [spanY × spanX] m vejde do [w × h] mm; když se nevejde žádné, poslední
+int chooseScale(const std::vector<int> &scales, double spanY, double spanX, double w, double h)
+{
+    for (int s : scales)
+        if (spanY * 1000.0 / s <= w && spanX * 1000.0 / s <= h)
+            return s;
+    return scales.empty() ? 1000 : scales.back();
+}
+
+// Grafické znázornění – objekt "Drawing".
+// Velikost objektu = rozsah kresby v měřítku + padding, nejvýš maxW × maxH.
+QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, double x, double y)
+{
+    const double k = 1000.0 / scale;   // mm na listu / m v terénu
+    const double w = round2((dd.maxY - dd.minY) * k + 2.0 * d.padding);
+    const double h = round2((dd.maxX - dd.minX) * k + 2.0 * d.padding);
+
+    auto pt = [](double py, double px) { return QJsonArray{py, px}; };
+
+    QJsonArray lines;
+    for (const DrawLine &l : dd.lines) {
+        QJsonArray pts;
+        for (const DrawVertex &v : l.vertices)
+            pts.append(pt(v.y, v.x));
+        QJsonObject o{
+            {"id", QStringLiteral("%1:%2").arg(l.source).arg(l.id)},
+            {"src", l.source}, {"typppd", double(l.typppd)},
+            {"state", toString(l.state)}, {"geom", l.geom}, {"pts", pts},
+        };
+        if (!l.lengths.isEmpty())
+            o[QStringLiteral("lengths")] = QJsonArray::fromStringList(l.lengths);
+        lines.append(o);
+    }
+
+    QJsonArray points;
+    for (const DrawPoint &p : dd.points)
+        points.append(QJsonObject{
+            {"cislo", p.cislo}, {"y", p.y}, {"x", p.x},
+            {"state", toString(p.state)}, {"label", p.label},
+        });
+
+    QJsonArray texts;
+    for (const DrawText &t : dd.texts)
+        texts.append(QJsonObject{
+            {"text", t.text}, {"kind", t.kind}, {"y", t.y}, {"x", t.x},
+            {"angle", t.angle}, {"ref", t.vztaznyBod}, {"state", toString(t.state)},
+        });
+
+    QJsonArray symbols;
+    for (const DrawSymbol &s : dd.symbols)
+        symbols.append(QJsonObject{
+            {"src", s.source}, {"kind", s.kind}, {"typppd", double(s.typppd)},
+            {"y", s.y}, {"x", s.x}, {"angle", s.angle}, {"state", toString(s.state)},
+        });
+
+    return {
+        {"id", d.id}, {"type", "Drawing"}, {"locked", d.locked},
+        {"x", round2(x)}, {"y", round2(y)}, {"width", w}, {"height", h},
+        {"font", d.font},
+        // S-JTSK → mm objektu: x = offset + (y0 − Y)·1000/scale, y = offset + (X − x0)·1000/scale
+        {"view", QJsonObject{
+             {"scale", scale}, {"y0", dd.maxY}, {"x0", dd.minX}, {"offset", d.padding},
+         }},
+        {"style", QJsonObject{
+             {"lineWidth", d.lineWidth},
+             {"black", colorToJson(d.black)}, {"red", colorToJson(d.red)},
+             {"cancelTickLength", d.cancelTickLength}, {"cancelTickGap", d.cancelTickGap},
+             {"pointDiameter", d.pointDiameter}, {"pointLineWidth", d.pointLineWidth},
+             {"pointLabelSize", d.pointLabelSize}, {"pointLabelGap", d.pointLabelGap},
+             {"parcelLabelSize", d.parcelLabelSize},
+             {"lengthSize", d.lengthSize}, {"lengthOffset", d.lengthOffset},
+             {"lengthsInParentheses", d.lengthsInParentheses},
+             {"minLengthSegment", d.minLengthSegment},
+         }},
+        {"lines", lines}, {"points", points}, {"texts", texts}, {"symbols", symbols},
+    };
+}
+
 // id -> {x, y} objektů v předchozím layout.json
 QHash<QString, QPair<double, double>> previousPositions(const QJsonObject &previous)
 {
@@ -178,6 +265,7 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
 
     // seznam souřadnic – vlevo nahoře, varianta podle dat
     const SeznamSouradnicData table = VfkTableBuilder::seznamSouradnic(data);
+    double tableBottom = sheet.margin;   // spodní hrana seznamu (odhad, poznámku zalamuje editor)
     if (table.mereni) {
         const SeznamSouradnicMereni d;
         const double dx = (sheet.width - pp.width) / 2.0;
@@ -189,13 +277,43 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
             note[QStringLiteral("gap")] = d.noteGap;
             o[QStringLiteral("note")] = note;
         }
+        tableBottom = y + o.value(QStringLiteral("height")).toDouble()
+                      + (d.showNote ? d.noteGap + Grafika{}.noteReserve : 0.0);
         objects.append(o);
     } else {
         const SeznamSouradnic d;
         const double dx = (sheet.width - pp.width) / 2.0;
         const auto [x, y] = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
                                   d.defaultY != 0.0 ? d.defaultY : sheet.margin);
-        objects.append(tableBlock(d, table, x, y));
+        const QJsonObject o = tableBlock(d, table, x, y);
+        tableBottom = y + o.value(QStringLiteral("height")).toDouble();
+        objects.append(o);
+    }
+
+    // grafické znázornění – volné místo mezi seznamem souřadnic a popisovým polem
+    const DrawingData drawing = VfkDrawingBuilder::build(data);
+    for (const QString &w : drawing.warnings)
+        qWarning().noquote() << "drawing:" << w;
+    if (drawing.valid) {
+        const Grafika g;
+        const double ppTop = objects.first().toObject().value(QStringLiteral("y")).toDouble();
+        const double areaTop = tableBottom + g.gap;
+        const double areaW = g.maxWidth  > 0.0 ? g.maxWidth  : sheet.width - 2.0 * sheet.margin;
+        const double areaH = g.maxHeight > 0.0 ? g.maxHeight
+                                               : std::max(g.minHeight, ppTop - g.gap - areaTop);
+        const int scale = g.fixedScale > 0 ? g.fixedScale : chooseScale(g.scales, drawing.maxY - drawing.minY, drawing.maxX - drawing.minX,
+                                      areaW - 2.0 * g.padding, areaH - 2.0 * g.padding);
+
+        QJsonObject o = drawingBlock(g, drawing, scale, 0.0, 0.0);
+        const double w = o.value(QStringLiteral("width")).toDouble();
+        const double h = o.value(QStringLiteral("height")).toDouble();
+        // na střed volné plochy
+        const double dx = g.defaultX != 0.0 ? g.defaultX : (sheet.width - w) / 2.0;
+        const double dy = g.defaultY != 0.0 ? g.defaultY : areaTop + std::max(0.0, (areaH - h) / 2.0);
+        const auto [x, y] = place(g.id, g.locked, dx, dy);
+        o[QStringLiteral("x")] = round2(x);
+        o[QStringLiteral("y")] = round2(y);
+        objects.append(o);
     }
 
     return {

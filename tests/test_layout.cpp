@@ -15,6 +15,7 @@
 
 #include "layoutexporter.h"
 #include "processvfk.h"
+#include "vfkdrawingbuilder.h"
 #include "vfktablebuilder.h"
 
 namespace {
@@ -80,7 +81,7 @@ int main(int argc, char *argv[])
     check(root.value(QStringLiteral("version")).toInt() == 1, QStringLiteral("version = 1"));
     check(root.value(QStringLiteral("sheet")).toObject().value(QStringLiteral("width")).toDouble() == 210.0,
           QStringLiteral("sheet A4"));
-    check(objects.size() == 2, QStringLiteral("2 objects (popis_pole, seznam_souradnic)"));
+    check(objects.size() == 3, QStringLiteral("3 objects (popis_pole, seznam_souradnic, graficke_znazorneni)"));
 
     const QJsonObject pp = objectById(objects, QStringLiteral("popis_pole"));
     check(pp.value(QStringLiteral("type")).toString() == QLatin1String("FixedBlock"), QStringLiteral("popis_pole is FixedBlock"));
@@ -105,6 +106,37 @@ int main(int argc, char *argv[])
     check(ss.value(QStringLiteral("variant")).toString() == (table.mereni ? "mereni" : "zakladni"),
           QStringLiteral("variant '%1'").arg(ss.value(QStringLiteral("variant")).toString()));
     check(ss.contains(QStringLiteral("note")) == table.mereni, QStringLiteral("note only in the 'mereni' variant"));
+
+    // ---- grafické znázornění
+    const DrawingData drawing = VfkDrawingBuilder::build(ProcessVFK::getData());
+    const QJsonObject gz = objectById(objects, QStringLiteral("graficke_znazorneni"));
+    check(gz.value(QStringLiteral("type")).toString() == QLatin1String("Drawing"), QStringLiteral("graficke_znazorneni is Drawing"));
+    check(drawing.warnings.isEmpty(), QStringLiteral("drawing without warnings"));
+    check(gz.value(QStringLiteral("lines")).toArray().size() == qsizetype(drawing.lines.size()) && !drawing.lines.empty(),
+          QStringLiteral("drawing %1 lines").arg(drawing.lines.size()));
+    int newLines = 0, labelled = 0;
+    bool lengthsOk = true;
+    for (const QJsonValue &v : gz.value(QStringLiteral("lines")).toArray()) {
+        const QJsonObject l = v.toObject();
+        const bool isNew = l.value(QStringLiteral("state")).toString() == QLatin1String("new");
+        newLines += isNew;
+        const qsizetype segments = l.value(QStringLiteral("pts")).toArray().size() - 1;
+        if (isNew && l.value(QStringLiteral("lengths")).toArray().size() != segments)
+            lengthsOk = false;
+    }
+    check(newLines > 0, QStringLiteral("drawing has %1 new (red) lines").arg(newLines));
+    check(lengthsOk, QStringLiteral("every segment of a new line has a length"));
+    for (const QJsonValue &v : gz.value(QStringLiteral("points")).toArray())
+        labelled += v.toObject().value(QStringLiteral("label")).toBool();
+    check(labelled == qsizetype(table.rows.size()),
+          QStringLiteral("every point of seznam souradnic is labelled in the drawing (%1)").arg(labelled));
+    {
+        const double gx = gz.value(QStringLiteral("x")).toDouble(), gy = gz.value(QStringLiteral("y")).toDouble();
+        const double gw = gz.value(QStringLiteral("width")).toDouble(), gh = gz.value(QStringLiteral("height")).toDouble();
+        check(gx >= 0 && gy >= 0 && gx + gw <= 210.0 && gy + gh <= pp.value(QStringLiteral("y")).toDouble(),
+              QStringLiteral("drawing on the sheet, above popis_pole (scale 1:%1)")
+                  .arg(gz.value(QStringLiteral("view")).toObject().value(QStringLiteral("scale")).toInt()));
+    }
 
     // ---- re-export keeps a moved (unlocked) object and resets a locked one
     QJsonObject moved = root;

@@ -18,6 +18,7 @@ add_library(vfk_core STATIC
     src/DesignConfig/popispole.h
     src/DesignConfig/seznamsouradnic.h
     src/DesignConfig/vymery.h
+    src/DesignConfig/grafika.h
 
     # maps
     src/vfk_maps.h
@@ -26,19 +27,42 @@ add_library(vfk_core STATIC
     src/processvfk.h
     src/layoutexporter.h
     src/vfktablebuilder.h
+    src/vfkdrawingbuilder.h
 
     # cpp
     src/processvfk.cpp
     src/layoutexporter.cpp
     src/vfktablebuilder.cpp
+    src/vfkdrawingbuilder.cpp
 )
 target_include_directories(vfk_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vfk_core PUBLIC VFK_SAMPLE_PATH="${VFK_SAMPLE_PATH}")
 target_link_libraries(vfk_core PUBLIC Qt6::Core)
 
 # ---------------------------------------------------------------- app
+# Which VFK load_vfk processes when run without arguments and after every build.
+# Pick it in Qt Creator: Projects -> Build -> CMake -> VFK_INPUT (dropdown of data/*.vfk),
+# or: cmake -DVFK_INPUT=<path> .   A command-line argument always wins.
+file(GLOB VFK_DATA_FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/*.vfk")
+set(VFK_INPUT "${VFK_SAMPLE_PATH}" CACHE FILEPATH "VFK used by load_vfk by default and after every build")
+set_property(CACHE VFK_INPUT PROPERTY STRINGS ${VFK_DATA_FILES})
+set(VFK_OUTPUT_DIR "${CMAKE_BINARY_DIR}/output" CACHE PATH "Where load_vfk writes <name>.json and <name>_layout.json")
+option(VFK_EXPORT_ON_BUILD "Run load_vfk on VFK_INPUT after every build (creates the JSONs)" ON)
+
 add_executable(load_vfk src/main.cpp)
 target_link_libraries(load_vfk PRIVATE vfk_core)
+target_compile_definitions(load_vfk PRIVATE
+    VFK_DEFAULT_INPUT="${VFK_INPUT}"
+    VFK_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+    VFK_OUTPUT_DIR="${VFK_OUTPUT_DIR}")
+
+if(VFK_EXPORT_ON_BUILD)
+    add_custom_command(TARGET load_vfk POST_BUILD
+        COMMAND $<TARGET_FILE:load_vfk> --quiet "${VFK_INPUT}"
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        COMMENT "Exporting JSON + layout JSON from ${VFK_INPUT} -> ${VFK_OUTPUT_DIR}"
+        VERBATIM)
+endif()
 
 # ---------------------------------------------------------------- test run
 # test_layout [input.vfk] [layout.json]  ->  layout.json (+ checks)

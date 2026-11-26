@@ -127,3 +127,8 @@ SeznamSouradnicData VfkTableBuilder::seznamSouradnic(const VfkData &data,
 
     return out;
 }
+
+VymeryData VfkTableBuilder::vykazVymer(const VfkData &data)
+{
+    const VfkVymera &c = data.vymera;
+};

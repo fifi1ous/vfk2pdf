@@ -181,6 +181,196 @@
         }
       },
     },
+
+    // grafické znázornění: geometrie v S-JTSK, převod podle obj.view
+    //   x_mm = offset + (y0 − Y)·1000/scale,  y_mm = offset + (X − x0)·1000/scale
+    // stav prvku: existing → černě, new → červeně, cancelled → černě + 2 červené
+    // čárky kolmo k čáře (bod 17.9), rušené parcelní číslo přeškrtnuté červeně
+    Drawing: {
+      height(obj) {
+        return obj.height;
+      },
+      draw(ctx, obj) {
+        const { rgb, degrees, LineCapStyle } = ctx.PDFLib;
+        const page = ctx.page;
+        const st = obj.style || {};
+        const v = obj.view;
+        const k = 1000 / v.scale;
+        const font = ctx.fonts.regular;
+        const toRgb = (c, d) => (c ? rgb(c[0], c[1], c[2]) : d);
+        const BLACK = toRgb(st.black, ctx.black);
+        const RED = toRgb(st.red, rgb(1, 0, 0));
+        const colorOf = (state) => (state === "new" ? RED : BLACK);
+        const lw = (st.lineWidth || 0.18) * MM;
+
+        // S-JTSK (Y, X) → pt na stránce objektu
+        const P = (Y, X) => ({
+          x: (BLEED + v.offset + (v.y0 - Y) * k) * MM,
+          y: (ctx.H - BLEED - (v.offset + (X - v.x0) * k)) * MM,
+        });
+        const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+        const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+        const mul = (a, f) => ({ x: a.x * f, y: a.y * f });
+        const len = (a) => Math.hypot(a.x, a.y);
+        const unit = (a) => { const l = len(a); return l > 0 ? mul(a, 1 / l) : { x: 0, y: 0 }; };
+        const line = (a, b, color, width) =>
+          page.drawLine({ start: a, end: b, thickness: width, color, lineCap: LineCapStyle.Round });
+
+        // ---- geometrie čáry → lomená čára v pt (oblouky a kružnice navzorkované)
+        function circleFrom3(a, b, c) {
+          const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+          if (Math.abs(d) < 1e-9) return null;
+          const a2 = a.x * a.x + a.y * a.y, b2 = b.x * b.x + b.y * b.y, c2 = c.x * c.x + c.y * c.y;
+          const ctr = {
+            x: (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d,
+            y: (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d,
+          };
+          return { c: ctr, r: len(sub(a, ctr)) };
+        }
+        function sampleCircle(c, r, a0, sweep) {
+          const n = Math.max(8, Math.ceil(Math.abs(sweep) * r / (0.5 * MM)));
+          const out = [];
+          for (let i = 0; i <= n; i++) {
+            const t = a0 + (sweep * i) / n;
+            out.push({ x: c.x + r * Math.cos(t), y: c.y + r * Math.sin(t) });
+          }
+          return out;
+        }
+        function pathOf(l) {
+          const pts = (l.pts || []).map((p) => P(p[0], p[1]));
+          const geom = String(l.geom || "4").trim();
+          if (geom.startsWith("15") && pts.length === 1) {          // "15 r" – střed a poloměr
+            const r = parseFloat(geom.slice(2)) * k * MM;
+            return r > 0 ? sampleCircle(pts[0], r, 0, 2 * Math.PI) : pts;
+          }
+          if ((geom === "15" || geom === "16") && pts.length === 3) {
+            const cc = circleFrom3(pts[0], pts[1], pts[2]);
+            if (!cc) return pts;
+            if (geom === "15") return sampleCircle(cc.c, cc.r, 0, 2 * Math.PI);
+            const ang = (p) => Math.atan2(p.y - cc.c.y, p.x - cc.c.x);
+            const norm = (a) => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+            const a0 = ang(pts[0]);
+            const s1 = norm(ang(pts[1]) - a0), s2 = norm(ang(pts[2]) - a0);
+            const sweep = s1 < s2 ? s2 : s2 - 2 * Math.PI;           // přes prostřední bod
+            return sampleCircle(cc.c, cc.r, a0, sweep);
+          }
+          return pts;                                                // 3, 4, 11 (křivka zatím lomeně)
+        }
+
+        const lines = (obj.lines || []).map((l) => ({ ...l, path: pathOf(l) }));
+        const segKey = (a, b) => {
+          const r = (p) => Math.round(p.x * 10) + ":" + Math.round(p.y * 10);
+          return [r(a), r(b)].sort().join("|");
+        };
+        const newSegs = new Set();
+        for (const l of lines)
+          if (l.state === "new")
+            for (let i = 1; i < l.path.length; i++) newSegs.add(segKey(l.path[i - 1], l.path[i]));
+
+        // ---- čáry: rušené a dosavadní černě, nové červeně navrch
+        const order = { cancelled: 0, existing: 1, new: 2 };
+        for (const l of [...lines].sort((a, b) => (order[a.state] || 0) - (order[b.state] || 0))) {
+          const c = l.state === "new" ? RED : BLACK;
+          for (let i = 1; i < l.path.length; i++) line(l.path[i - 1], l.path[i], c, lw);
+        }
+
+        // ---- škrtnutí rušených čar: dvě krátké červené čárky kolmo uprostřed úseku
+        const tick = (st.cancelTickLength || 2) * MM, gap = (st.cancelTickGap || 0.8) * MM;
+        for (const l of lines) {
+          if (l.state !== "cancelled" || l.path.length < 2) continue;
+          const straight = l.path.length === (l.pts || []).length;
+          const segs = [];
+          if (straight) {
+            for (let i = 1; i < l.path.length; i++) segs.push([l.path[i - 1], l.path[i]]);
+          } else {                                                    // oblouk: jednou uprostřed
+            const m = Math.floor(l.path.length / 2);
+            segs.push([l.path[m - 1], l.path[m]]);
+          }
+          for (const [a, b] of segs) {
+            if (straight && newSegs.has(segKey(a, b))) continue;     // úsek zůstává v novém stavu
+            const u = unit(sub(b, a)), n = { x: -u.y, y: u.x };
+            const m = mul(add(a, b), 0.5);
+            for (const s of [-0.5, 0.5]) {
+              const c = add(m, mul(u, s * gap));
+              line(add(c, mul(n, -tick / 2)), add(c, mul(n, tick / 2)), RED, lw);
+            }
+          }
+        }
+
+        // ---- text otočený o úhel (rad, proti směru hod. ručiček), zarovnaný na střed
+        const capH = (size) => size * 0.66;
+        function centeredText(text, at, angle, size, color) {
+          const w = font.widthOfTextAtSize(text, size);
+          const u = { x: Math.cos(angle), y: Math.sin(angle) }, n = { x: -u.y, y: u.x };
+          const start = sub(sub(at, mul(u, w / 2)), mul(n, capH(size) / 2));
+          page.drawText(text, { x: start.x, y: start.y, size, font, color, rotate: degrees((angle * 180) / Math.PI) });
+          return { u, w };
+        }
+
+        // ---- délky úseků nových hranic (bod 17.11), čitelně zdola nebo zprava
+        const lSize = st.lengthSize || 7, lOff = (st.lengthOffset || 0.5) * MM;
+        for (const l of lines) {
+          if (l.state !== "new" || !l.lengths) continue;
+          l.lengths.forEach((txt, i) => {
+            const a = l.path[i], b = l.path[i + 1];
+            if (!a || !b || len(sub(b, a)) < (st.minLengthSegment || 0) * MM) return;
+            let angle = Math.atan2(b.y - a.y, b.x - a.x);
+            if (angle > Math.PI / 2 + 1e-6) angle -= Math.PI;
+            else if (angle <= -Math.PI / 2 + 1e-6) angle += Math.PI;
+            const n = { x: -Math.sin(angle), y: Math.cos(angle) };
+            const at = add(mul(add(a, b), 0.5), mul(n, lOff + capH(lSize) / 2));
+            centeredText(st.lengthsInParentheses ? "(" + txt + ")" : txt, at, angle, lSize, RED);
+          });
+        }
+
+        // ---- parcelní čísla (úhel v gradech), rušená přeškrtnutá červeně
+        const pSize = st.parcelLabelSize || 10;
+        for (const t of obj.texts || []) {
+          const at = P(t.y, t.x);
+          const angle = ((t.angle || 0) * Math.PI) / 200;
+          const { u, w } = centeredText(t.text, at, angle, pSize, colorOf(t.state));
+          if (t.state === "cancelled") {
+            const half = w / 2 + 0.5 * MM;
+            line(sub(at, mul(u, half)), add(at, mul(u, half)), RED, lw);
+          }
+        }
+
+        // ---- body: značka 1.05 (kroužek s bílou výplní, čára pod ním se přeruší)
+        const r = ((st.pointDiameter || 1) / 2) * MM;
+        const neighbours = new Map();   // "x:y" → součet jednotkových směrů k sousedům
+        const keyOf = (p) => Math.round(p.x * 10) + ":" + Math.round(p.y * 10);
+        for (const l of lines)
+          for (let i = 1; i < l.path.length; i++) {
+            const a = l.path[i - 1], b = l.path[i];
+            for (const [p, q] of [[a, b], [b, a]]) {
+              const s = neighbours.get(keyOf(p)) || { x: 0, y: 0 };
+              neighbours.set(keyOf(p), add(s, unit(sub(q, p))));
+            }
+          }
+
+        const plSize = st.pointLabelSize || 7, plGap = (st.pointLabelGap || 0.6) * MM;
+        for (const p of obj.points || []) {
+          const at = P(p.y, p.x);
+          const color = colorOf(p.state);
+          page.drawCircle({
+            x: at.x, y: at.y, size: r,
+            color: rgb(1, 1, 1),
+            borderColor: color, borderWidth: (st.pointLineWidth || 0.35) * MM,
+          });
+          if (!p.label || !p.cislo) continue;
+
+          // číslo bodu na stranu, kde nejsou čáry
+          const s = neighbours.get(keyOf(at)) || { x: 0, y: 0 };
+          let d = len(s) > 0.2 ? unit(mul(s, -1)) : unit({ x: 1, y: 1 });
+          const c = add(at, mul(d, r + plGap));
+          const w = font.widthOfTextAtSize(p.cislo, plSize), h = capH(plSize);
+          const x = d.x > 0.35 ? c.x : d.x < -0.35 ? c.x - w : c.x - w / 2;
+          const y = d.y > 0.35 ? c.y : d.y < -0.35 ? c.y - h : c.y - h / 2;
+          page.drawText(p.cislo, { x, y, size: plSize, font, color });
+        }
+        // obj.symbols (značky druhů pozemků, MEZ, …) zatím nekreslí
+      },
+    },
   };
 
   // ------------------------------------------------------------------ render

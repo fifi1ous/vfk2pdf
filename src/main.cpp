@@ -1,3 +1,7 @@
+#include <QCommandLineParser>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QHash>
 #include <QString>
 #include <QTextStream>
@@ -49,24 +53,9 @@ void blockCounts(QTextStream &out, VfkGroup group)
                 << block.rows.size() << " řádků\n";
 }
 
-} // namespace
-
-int main(int argc, char *argv[])
+// textový přehled načteného VFK (skupiny 1–5 + ostatní bloky)
+void printReport(QTextStream &out)
 {
-#ifdef Q_OS_WIN
-    SetConsoleOutputCP(CP_UTF8);
-#endif
-    QTextStream out(stdout);
-    out.setEncoding(QStringConverter::Utf8);
-
-    // Použití: load_vfk [input.vfk] [output.json] [layout.json]   (výchozí vstup = ukázka v data/)
-    //   output.json – všechna data VFK, layout.json – vstup pro editor/layout2pdf.html
-    const QString path = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QStringLiteral(VFK_SAMPLE_PATH);
-    if (!ProcessVFK::loadVFK(path))
-        return 1;
-
-    out << "VFK: " << path << "\n";
-
     // ---------------------------------------------------------------- 5.
     const VfkAuthorChange &a = ProcessVFK::getAuthorChange();
     title(out, QStringLiteral("5. Autor a údaje o změně"));
@@ -159,19 +148,119 @@ int main(int argc, char *argv[])
         title(out, QStringLiteral("Ostatní bloky"));
         blockCounts(out, VfkGroup::Other);
     }
+}
+
+// Vybere vstupní VFK:
+//   prázdné            -> výchozí VFK (CMake proměnná VFK_INPUT)
+//   existující soubor  -> ten soubor
+//   jinak              -> hledá se v data/ soubor *.vfk, jehož název obsahuje zadaný text
+//                         (např. "03297" -> data/698032_ZPMZ_03297_vfk.vfk)
+QString resolveInput(const QString &arg, QTextStream &err)
+{
+    if (arg.isEmpty())
+        return QStringLiteral(VFK_DEFAULT_INPUT);
+
+    const QFileInfo fi(arg);
+    if (fi.isFile())
+        return fi.absoluteFilePath();
+
+    const QDir dataDir(QStringLiteral(VFK_DATA_DIR));
+    QStringList hits;
+    for (const QFileInfo &f : dataDir.entryInfoList({QStringLiteral("*.vfk")}, QDir::Files, QDir::Name))
+        if (f.fileName().contains(arg, Qt::CaseInsensitive))
+            hits << f.absoluteFilePath();
+
+    if (hits.size() == 1)
+        return hits.first();
+    if (hits.isEmpty())
+        err << "Soubor '" << arg << "' neexistuje a v " << dataDir.absolutePath()
+            << " není žádné VFK s tímto názvem.\n";
+    else {
+        err << "'" << arg << "' odpovídá více souborům v " << dataDir.absolutePath() << ":\n";
+        for (const QString &h : hits)
+            err << "  " << QFileInfo(h).fileName() << "\n";
+    }
+    return QString();
+}
+
+void listData(QTextStream &out)
+{
+    const QDir dataDir(QStringLiteral(VFK_DATA_DIR));
+    const QString def = QFileInfo(QStringLiteral(VFK_DEFAULT_INPUT)).absoluteFilePath();
+    out << "VFK v " << dataDir.absolutePath() << ":\n";
+    for (const QFileInfo &f : dataDir.entryInfoList({QStringLiteral("*.vfk")}, QDir::Files, QDir::Name))
+        out << (f.absoluteFilePath() == def ? "  * " : "    ") << f.fileName() << "\n";
+    out << "(* = výchozí, nastavuje se CMake proměnnou VFK_INPUT)\n";
+}
+
+} // namespace
+
+int main(int argc, char *argv[])
+{
+#ifdef Q_OS_WIN
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+    QCoreApplication app(argc, argv);
+    QTextStream out(stdout);
+    out.setEncoding(QStringConverter::Utf8);
+    QTextStream err(stderr);
+    err.setEncoding(QStringConverter::Utf8);
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral(
+        "Načte VFK, vypíše přehled a VŽDY vytvoří <název>.json (všechna data VFK)\n"
+        "a <název>_layout.json (vstup pro editor/layout2pdf.html)."));
+    parser.addHelpOption();
+    parser.addPositionalArgument(QStringLiteral("vfk"),
+        QStringLiteral("Vstupní VFK: cesta, nebo část názvu souboru v data/ (např. 03297). "
+                       "Bez zadání se použije VFK_INPUT z CMake."), QStringLiteral("[vfk]"));
+    parser.addPositionalArgument(QStringLiteral("json"),
+        QStringLiteral("(volitelně) cesta k výstupnímu JSON, přebije výchozí."), QStringLiteral("[json]"));
+    parser.addPositionalArgument(QStringLiteral("layout"),
+        QStringLiteral("(volitelně) cesta k výstupnímu layout JSON, přebije výchozí."), QStringLiteral("[layout]"));
+    const QCommandLineOption outDirOpt({QStringLiteral("o"), QStringLiteral("out-dir")},
+        QStringLiteral("Složka pro výstupy (výchozí: %1).").arg(QStringLiteral(VFK_OUTPUT_DIR)),
+        QStringLiteral("dir"), QStringLiteral(VFK_OUTPUT_DIR));
+    const QCommandLineOption quietOpt({QStringLiteral("q"), QStringLiteral("quiet")},
+        QStringLiteral("Nevypisovat přehled, jen vytvořit JSONy."));
+    const QCommandLineOption listOpt({QStringLiteral("l"), QStringLiteral("list")},
+        QStringLiteral("Vypsat dostupná VFK v data/ a skončit."));
+    parser.addOptions({outDirOpt, quietOpt, listOpt});
+    parser.process(app);
+
+    if (parser.isSet(listOpt)) {
+        listData(out);
+        return 0;
+    }
+
+    const QStringList pos = parser.positionalArguments();
+    const QString path = resolveInput(pos.value(0), err);
+    if (path.isEmpty())
+        return 1;
+    if (!ProcessVFK::loadVFK(path))
+        return 1;
+
+    // výstupy: <out-dir>/<název VFK>.json a <out-dir>/<název VFK>_layout.json
+    const QString base = QFileInfo(path).completeBaseName();
+    const QDir outDir(parser.value(outDirOpt));
+    if (!QDir().mkpath(outDir.absolutePath())) {
+        err << "Nelze vytvořit složku " << outDir.absolutePath() << "\n";
+        return 1;
+    }
+    const QString jsonPath = pos.size() > 1 ? pos.at(1) : outDir.filePath(base + QStringLiteral(".json"));
+    const QString layoutPath = pos.size() > 2 ? pos.at(2) : outDir.filePath(base + QStringLiteral("_layout.json"));
+
+    out << "VFK: " << path << "\n";
+    if (!parser.isSet(quietOpt))
+        printReport(out);
 
     // ---------------------------------------------------------------- export
-    if (argc > 2) {
-        const QString jsonPath = QString::fromLocal8Bit(argv[2]);
-        if (!ProcessVFK::exportJson(jsonPath))
-            return 1;
-        out << "\nExport: " << jsonPath << "\n";
-    }
-    if (argc > 3) {
-        const QString layoutPath = QString::fromLocal8Bit(argv[3]);
-        if (!LayoutExporter::exportLayout(ProcessVFK::getData(), layoutPath, {}, LayoutExporter::Sheet{}, path))
-            return 1;
-        out << "Layout: " << layoutPath << "\n";
-    }
+    if (!ProcessVFK::exportJson(jsonPath))
+        return 1;
+    out << "\nExport: " << QFileInfo(jsonPath).absoluteFilePath() << "\n";
+
+    if (!LayoutExporter::exportLayout(ProcessVFK::getData(), layoutPath, {}, LayoutExporter::Sheet{}, path))
+        return 1;
+    out << "Layout: " << QFileInfo(layoutPath).absoluteFilePath() << "\n";
     return 0;
 }
