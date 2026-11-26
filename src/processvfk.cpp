@@ -18,7 +18,7 @@ ProcessVFK::ProcessVFK() {}
 
 namespace {
 
-// Parses one &D row (values without the "&Dxxx" token) of the given block.
+// Rozparsuje jeden řádek &D (hodnoty bez tokenu "&Dxxx") daného bloku.
 using BlockParser = std::function<void(const VfkRawBlock &block, const QStringList &values)>;
 
 template <class T>
@@ -36,7 +36,7 @@ BlockParser makeParser(const FieldMap<T> &map, std::vector<T> &out)
     };
 }
 
-// Block code -> typed parser. Blocks not listed here are kept only as raw text.
+// Kód bloku -> typovaný parser. Bloky, které tu nejsou, se uchovají jen jako surový text.
 QHash<QString, BlockParser> buildParsers(VfkData &d)
 {
     auto &g = d.graphics;
@@ -46,9 +46,9 @@ QHash<QString, BlockParser> buildParsers(VfkData &d)
     auto &a = d.author;
 
     return {
-        // 1. graphics
-        // SOBR goes to graphics (lines are drawn from it) and to new coordinates
-        // (the coordinate list shows map image coordinates next to measured ones)
+        // 1. grafika
+        // SOBR jde do grafiky (kreslí se z něj linie) i do nových souřadnic
+        // (seznam souřadnic ukazuje souřadnice obrazu v mapě vedle měřených)
         {"SOBR",    [sobrG = makeParser(SOBR_MAP, g.sobr),
                      sobrC = makeParser(SOBR_MAP, c.sobr)](const VfkRawBlock &blk, const QStringList &vals) {
                         sobrG(blk, vals);
@@ -85,9 +85,9 @@ QHash<QString, BlockParser> buildParsers(VfkData &d)
         {"BDPG",    makeParser(BDP_MAP,    b.bdp_g)},
         {"HBPEJG",  makeParser(HBPEJ_MAP,  b.hbpej_g)},
         {"OBPEJG",  makeParser(OBPEJ_MAP,  b.obpej_g)},
-        // 4. new coordinates
+        // 4. nové souřadnice
         {"SPOL",    makeParser(SPOL_MAP,   c.spol)},
-        // 5. author / change
+        // 5. autor / změna
         {"ZPMZ",    makeParser(ZPMZ_MAP,   a.zpmz)},
         {"NZ",      makeParser(NZ_MAP,     a.nz)},
         {"NZZP",    makeParser(NZZP_MAP,   a.nzzp)},
@@ -96,7 +96,7 @@ QHash<QString, BlockParser> buildParsers(VfkData &d)
     };
 }
 
-// "ID N30" -> column "ID", type "N30"
+// "ID N30" -> sloupec "ID", typ "N30"
 VfkRawBlock makeBlockDefinition(const QStringList &defs)
 {
     VfkRawBlock block;
@@ -109,7 +109,7 @@ VfkRawBlock makeBlockDefinition(const QStringList &defs)
     return block;
 }
 
-// Header lines that define a small table (restriction conditions, chap. 1.1.9-1.1.11)
+// Řádky hlavičky, které definují malou tabulku (omezující podmínky, kap. 1.1.9-1.1.11)
 bool isHeaderTable(const QString &key)
 {
     return key == QLatin1String("KATUZE") || key == QLatin1String("OPSUB")
@@ -118,7 +118,7 @@ bool isHeaderTable(const QString &key)
 
 void parseHeaderLine(VfkHeader &h, const QString &key, const QStringList &values)
 {
-    h.all[key] += values;   // POLYGDATA etc. can occur more than once
+    h.all[key] += values;   // POLYGDATA apod. se může vyskytnout víckrát
     const QString v = values.value(0);
 
     if      (key == QLatin1String("VERZE"))     h.verze = v;
@@ -134,7 +134,7 @@ void parseHeaderLine(VfkHeader &h, const QString &key, const QStringList &values
     else if (key == QLatin1String("OSOBDATA"))  h.osobdata = v;
 }
 
-// raw value + column type -> JSON value (numbers as numbers, empty as null)
+// surová hodnota + typ sloupce -> hodnota JSON (čísla jako čísla, prázdné jako null)
 QJsonValue toJson(const QString &type, const QString &value)
 {
     if (value.isEmpty())
@@ -180,7 +180,7 @@ QStringList ProcessVFK::splitLine(const QString &line)
         if (inQuotes) {
             if (ch == QLatin1Char('"')) {
                 if (i + 1 < line.size() && line.at(i + 1) == QLatin1Char('"')) {
-                    cur += QLatin1Char('"');   // "" inside text -> "
+                    cur += QLatin1Char('"');   // "" uvnitř textu -> "
                     ++i;
                 } else {
                     inQuotes = false;
@@ -211,7 +211,7 @@ bool ProcessVFK::loadVFK(const QString &filePath)
 
     data = VfkData{};
     const QHash<QString, BlockParser> parsers = buildParsers(data);
-    QHash<QString, bool> definedInHeader;   // block code -> columns came from an &H line
+    QHash<QString, bool> definedInHeader;   // kód bloku -> sloupce pocházejí z řádku &H
 
     QTextStream in(&file);
     in.setEncoding(QStringConverter::Utf8);
@@ -219,7 +219,7 @@ bool ProcessVFK::loadVFK(const QString &filePath)
     while (!in.atEnd()) {
         QString line = in.readLine();
 
-        // '¤' at the end = the text value continues on the next line (chap. 1)
+        // '¤' na konci = textová hodnota pokračuje na dalším řádku (kap. 1)
         while (line.endsWith(QChar(0x00A4)) && !in.atEnd()) {
             line.chop(1);
             line += QLatin1Char('\n') + in.readLine();
@@ -256,7 +256,7 @@ bool ProcessVFK::loadVFK(const QString &filePath)
             if (it != parsers.constEnd())
                 it.value()(block, parts);
         } else if (kind == QLatin1Char('K')) {
-            break;   // end of file
+            break;   // konec souboru
         }
     }
 
@@ -268,7 +268,7 @@ bool ProcessVFK::exportJson(const QString &filePath)
 {
     std::map<VfkGroup, QJsonObject> groups;
 
-    // header -> author / change group
+    // hlavička -> skupina autor / změna
     const VfkHeader &h = data.author.header;
     QJsonObject header;
     for (const auto &[key, values] : h.all)
@@ -281,7 +281,7 @@ bool ProcessVFK::exportJson(const QString &filePath)
         header[QStringLiteral("RESTRICTIONS")] = restrictions;
     groups[VfkGroup::AuthorChange][QStringLiteral("HEADER")] = header;
 
-    // every data block into its group
+    // každý datový blok do jeho skupiny
     for (const auto &[code, block] : data.raw)
         for (VfkGroup g : vfkGroupsOf(code))
             groups[g][code] = blockToJson(block);

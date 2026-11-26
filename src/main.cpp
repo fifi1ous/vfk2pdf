@@ -40,7 +40,7 @@ void title(QTextStream &out, const QString &t)
     out << "\n=== " << t << " " << QString(qMax(0, 60 - int(t.size())), QLatin1Char('=')) << "\n";
 }
 
-// counts of every block (typed or not) that belongs to the group
+// počty všech bloků (typovaných i netypovaných), které patří do skupiny
 void blockCounts(QTextStream &out, VfkGroup group)
 {
     for (const auto &[code, block] : ProcessVFK::getData().raw)
@@ -59,8 +59,8 @@ int main(int argc, char *argv[])
     QTextStream out(stdout);
     out.setEncoding(QStringConverter::Utf8);
 
-    // Usage: load_vfk [input.vfk] [output.json] [layout.json]   (input defaults to the sample in data/)
-    //   output.json – all VFK data, layout.json – input of editor/layout2pdf.html
+    // Použití: load_vfk [input.vfk] [output.json] [layout.json]   (výchozí vstup = ukázka v data/)
+    //   output.json – všechna data VFK, layout.json – vstup pro editor/layout2pdf.html
     const QString path = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QStringLiteral(VFK_SAMPLE_PATH);
     if (!ProcessVFK::loadVFK(path))
         return 1;
@@ -121,7 +121,7 @@ int main(int argc, char *argv[])
     out << "  hranice BPEJ: " << bp.hbpej.size() << ", označení BPEJ: " << bp.obpej.size() << "\n";
 
     // ---------------------------------------------------------------- 4.
-    // measured position (SPOL) next to the image in the map (SOBR) of every point
+    // měřená poloha (SPOL) vedle obrazu v mapě (SOBR) pro každý bod
     const VfkNewCoordinates &c = ProcessVFK::getNewCoordinates();
     title(out, QStringLiteral("4. Nové souřadnice"));
     blockCounts(out, VfkGroup::NewCoordinates);
@@ -145,13 +145,13 @@ int main(int argc, char *argv[])
         }
         out << "  " << stav(p.stav_dat) << "\n";
     }
-    for (const VfkSObr &o : c.sobr)   // map points without a measured position
+    for (const VfkSObr &o : c.sobr)   // body mapy bez měřené polohy
         if (!printed.contains(o.id))
             out << "  " << qSetFieldWidth(12) << Qt::left << o.cb_uplne << qSetFieldWidth(0)
                 << "  " << QString(28, QLatin1Char(' ')) << "    " << yx(o.y, o.x, o.kk)
                 << "  " << stav(o.stav_dat) << "\n";
 
-    // ---------------------------------------------------------------- other
+    // ---------------------------------------------------------------- ostatní
     bool anyOther = false;
     for (const auto &[code, block] : ProcessVFK::getData().raw)
         anyOther |= vfkGroupOf(code) == VfkGroup::Other;

@@ -14,17 +14,17 @@ private:
 public:
     ProcessVFK();
 
-    // Reads the whole VFK file. Returns false if the file cannot be opened.
+    // Načte celý soubor VFK. Vrací false, pokud soubor nejde otevřít.
     static bool loadVFK(const QString &filePath);
 
-    // Writes all loaded data into a JSON file, organised into the 5 groups
+    // Zapíše všechna načtená data do souboru JSON, rozdělená do 5 skupin
     // (graphics, vymera, bpej, new_coordinates, author_change) + "other".
     static bool exportJson(const QString &filePath);
 
-    // Splits one VFK record into fields (handles "..." quoting and "" escapes).
+    // Rozdělí jeden záznam VFK na pole (zvládá uvozovky "..." a zdvojené "").
     static QStringList splitLine(const QString &line);
 
-    // --- whole content / the five groups ---------------------------------
+    // --- celý obsah / pět skupin ----------------------------------------
     static const VfkData           &getData()           { return data; }
     static const VfkGraphics       &getGraphics()       { return data.graphics; }
     static const VfkVymera         &getVymera()         { return data.vymera; }
@@ -32,7 +32,7 @@ public:
     static const VfkNewCoordinates &getNewCoordinates() { return data.coordinates; }
     static const VfkAuthorChange   &getAuthorChange()   { return data.author; }
 
-    // --- kept for compatibility with the previous version -----------------
+    // --- ponecháno kvůli kompatibilitě s předchozí verzí -----------------
     static std::vector<VfkSObr> getSOBR() { return data.graphics.sobr; }
     static std::vector<VfkSPol> getSPOL() { return data.coordinates.spol; }
     static std::vector<VfkPar>  getPAR()  { return data.vymera.par; }

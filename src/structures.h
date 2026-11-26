@@ -6,22 +6,22 @@
 #include <map>
 #include <vector>
 
-// Data structures for the VFK (výměnný formát ISKN) blocks, following
+// Datové struktury pro bloky VFK (výměnný formát ISKN) podle dokumentu
 // "Struktura výměnného formátu ISKN" v6.1 (ČÚZK, 14.11.2024).
 //
-// The blocks are organised into five groups:
+// Bloky jsou rozdělené do pěti skupin:
 //   1. Graphics        - grafické znázornění (prvky katastrální mapy)
 //   2. Vymera          - údaje o parcelách / budovách a jejich výměrách
 //   3. Bpej            - údaje o BPEJ
 //   4. NewCoordinates  - nové souřadnice (souřadnice polohy bodů, SPOL)
 //   5. AuthorChange    - autor souboru a údaje o změně (hlavička, ZPMZ, NZ)
 //
-// Empty numeric values in the file are stored as 0, empty texts as "".
-// Every block is additionally kept as raw text in VfkData::raw, so nothing
-// from the file is lost even for blocks that have no typed structure here.
+// Prázdné číselné hodnoty ze souboru se ukládají jako 0, prázdné texty jako "".
+// Každý blok se navíc uchovává jako surový text ve VfkData::raw, takže se
+// ze souboru nic neztratí ani u bloků, které tu nemají typovanou strukturu.
 
 // ---------------------------------------------------------------------------
-// Common columns of historised blocks
+// Společné sloupce historizovaných bloků
 // ---------------------------------------------------------------------------
 struct VfkHist
 {
@@ -34,7 +34,7 @@ struct VfkHist
 };
 
 // ===========================================================================
-// 1. GRAPHICS - grafické znázornění
+// 1. GRAFIKA - grafické znázornění
 // ===========================================================================
 
 // SOBR - souřadnice obrazu bodů polohopisu v mapě
@@ -203,7 +203,7 @@ struct VfkGraphics
     std::vector<VfkSpom>   spom;
     std::vector<VfkObdebo> obdebo;
 
-    // the same data from confirmed geometric plans (*_G blocks)
+    // tatáž data z potvrzených geometrických plánů (bloky *_G)
     std::vector<VfkSbp>    sbp_g;
     std::vector<VfkSbm>    sbm_g;
     std::vector<VfkHp>     hp_g;
@@ -247,7 +247,7 @@ struct VfkPar : VfkHist
     long long ps_id = 0;
     QString ident_ps;
 
-    // "2794/240" or "st. 123/4"
+    // "2794/240" nebo "st. 123/4"
     QString parcelniCislo() const
     {
         QString s = (druh_cislovani == 1 ? QStringLiteral("st. ") : QString())
@@ -331,7 +331,7 @@ struct VfkBpej
 };
 
 // ===========================================================================
-// 4. NEW COORDINATES - souřadnice polohy (měřené)
+// 4. NOVÉ SOUŘADNICE - souřadnice polohy (měřené)
 // ===========================================================================
 
 // SPOL - souřadnice polohy bodů polohopisu
@@ -351,17 +351,17 @@ struct VfkSPol
     int zpmz_cislo_mereni = 0;   // CISLO_ZPMZ_MER
 };
 
-// Both coordinate sets of the points: the measured position (SPOL) and the
-// image of the point in the map (SOBR). Where the map is not as accurate as
-// the measurement (e.g. KMD, digitised maps) the two differ, and the list of
-// coordinates of a geometric plan has to show both. SOBR is therefore kept
-// here AND in VfkGraphics (where it is needed to draw the lines).
+// Obě sady souřadnic bodů: měřená poloha (SPOL) a obraz bodu
+// v mapě (SOBR). Tam, kde mapa není tak přesná jako měření
+// (např. KMD, digitalizované mapy), se obě sady liší a seznam
+// souřadnic geometrického plánu musí ukázat obě. SOBR je proto
+// tady I ve VfkGraphics (kde je potřeba pro kreslení linií).
 struct VfkNewCoordinates
 {
     std::vector<VfkSPol> spol;   // souřadnice polohy (měřené), kk 1-3
     std::vector<VfkSObr> sobr;   // souřadnice obrazu v mapě, kk 4-8
 
-    // only the points created by this change (STAV_DAT = 2, "pořizován")
+    // jen body vzniklé touto změnou (STAV_DAT = 2, "pořizován")
     std::vector<VfkSPol> newPoints() const
     {
         std::vector<VfkSPol> out;
@@ -380,7 +380,7 @@ struct VfkNewCoordinates
         return out;
     }
 
-    // SOBR point with the same number as the given SPOL point, or nullptr
+    // bod SOBR se stejným číslem jako daný bod SPOL, jinak nullptr
     const VfkSObr *mapPointOf(const VfkSPol &p) const
     {
         for (const auto &o : sobr)
@@ -391,18 +391,18 @@ struct VfkNewCoordinates
 };
 
 // ===========================================================================
-// 5. AUTHOR / CHANGE - hlavička souboru, ZPMZ, návrhy změn
+// 5. AUTOR / ZMĚNA - hlavička souboru, ZPMZ, návrhy změn
 // ===========================================================================
 
-// Raw block (column names, types and textual rows)
+// Surový blok (názvy sloupců, typy a textové řádky)
 struct VfkRawBlock
 {
-    QStringList columns;               // e.g. "ID"
-    QStringList types;                 // e.g. "N30"
-    std::vector<QStringList> rows;     // values without the leading "&Dxxx"
+    QStringList columns;               // např. "ID"
+    QStringList types;                 // např. "N30"
+    std::vector<QStringList> rows;     // hodnoty bez úvodního "&Dxxx"
 };
 
-// &H... lines
+// řádky &H...
 struct VfkHeader
 {
     QString verze;          // &HVERZE
@@ -416,7 +416,7 @@ struct VfkHeader
     QString pm;             // &HPM        - řízení PM
     QString polyg;          // &HPOLYG
     QString osobdata;       // &HOSOBDATA
-    std::map<QString, QStringList> all;           // every &H line, as read
+    std::map<QString, QStringList> all;           // každý řádek &H tak, jak byl načten
     std::map<QString, VfkRawBlock> restrictions;  // &HKATUZE / &HOPSUB / &HPAR + data
 };
 
@@ -487,7 +487,7 @@ struct VfkAuthorChange
 };
 
 // ===========================================================================
-// Whole file
+// Celý soubor
 // ===========================================================================
 enum class VfkGroup { Graphics, Vymera, Bpej, NewCoordinates, AuthorChange, Other };
 
@@ -499,8 +499,8 @@ struct VfkData
     VfkNewCoordinates coordinates;
     VfkAuthorChange   author;
 
-    // every data block of the file in textual form, keyed by block code
-    // (contains also blocks without a typed structure, e.g. číselníky, RIZENI, VLA, ...)
+    // všechny datové bloky souboru v textové podobě, klíčem je kód bloku
+    // (obsahuje i bloky bez typované struktury, např. číselníky, RIZENI, VLA, ...)
     std::map<QString, VfkRawBlock> raw;
 };
 

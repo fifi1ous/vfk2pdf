@@ -1,13 +1,13 @@
 #ifndef VFK_MAPS_H
 #define VFK_MAPS_H
 
-// Column-name -> setter maps for every typed VFK block.
+// Mapy název sloupce -> setter pro každý typovaný blok VFK.
 //
-// Columns are matched by NAME (taken from the &B header line of the block),
-// not by position, so the parser keeps working when ČÚZK adds/reorders
-// columns (e.g. CENA_NEMOVITOSTI in PAR, SOUCASTI/PS_ID/IDENT_PS, ...).
-// Columns that are not listed here are simply skipped (they are still kept
-// in VfkData::raw).
+// Sloupce se párují podle NÁZVU (z hlavičkového řádku &B bloku),
+// ne podle pozice, takže parser funguje, i když ČÚZK přidá/přeuspořádá
+// sloupce (např. CENA_NEMOVITOSTI v PAR, SOUCASTI/PS_ID/IDENT_PS, ...).
+// Sloupce, které tu nejsou, se jednoduše přeskočí (pořád se ale uchovají
+// ve VfkData::raw).
 
 #include <functional>
 #include <unordered_map>
@@ -19,21 +19,21 @@
 template <class T>
 using FieldMap = std::unordered_map<QString, std::function<void(T &, const QString &)>>;
 
-// --- value conversion ------------------------------------------------------
+// --- převod hodnot ----------------------------------------------------------
 inline void vfkAssign(QString &dst, const QString &v)   { dst = v; }
 inline void vfkAssign(double &dst, const QString &v)    { dst = v.toDouble(); }
 inline void vfkAssign(long long &dst, const QString &v) { dst = v.toLongLong(); }
 inline void vfkAssign(int &dst, const QString &v)       { dst = v.toInt(); }
 inline void vfkAssign(short &dst, const QString &v)     { dst = v.toShort(); }
 
-// field(&Struct::member) -> setter usable for Struct and any struct derived from it
+// field(&Struct::member) -> setter použitelný pro Struct i každou z ní odvozenou strukturu
 template <class M, class B>
 auto field(M B::*member)
 {
     return [member](auto &s, const QString &v) { vfkAssign(s.*member, v); };
 }
 
-// adds the common history columns (STAV_DAT, DATUM_VZNIKU, ...)
+// přidá společné sloupce historie (STAV_DAT, DATUM_VZNIKU, ...)
 template <class T>
 FieldMap<T> withHist(FieldMap<T> m)
 {
@@ -47,7 +47,7 @@ FieldMap<T> withHist(FieldMap<T> m)
 }
 
 // ===========================================================================
-// 1. GRAPHICS
+// 1. GRAFIKA
 // ===========================================================================
 inline const FieldMap<VfkSObr> SOBR_MAP = {
     {"ID",           field(&VfkSObr::id)},
@@ -203,7 +203,7 @@ inline const FieldMap<VfkPar> PAR_MAP = withHist<VfkPar>({
     {"BUD_ID",              field(&VfkPar::bud_id)},
     {"IDENT_BUD",           field(&VfkPar::ident_bud)},
     {"SOUCASTI",            field(&VfkPar::soucasti)},
-    {"SOUCASTI_T1",         field(&VfkPar::soucasti)},   // name used in PARG
+    {"SOUCASTI_T1",         field(&VfkPar::soucasti)},   // název používaný v PARG
     {"PS_ID",               field(&VfkPar::ps_id)},
     {"IDENT_PS",            field(&VfkPar::ident_ps)},
 });
@@ -252,7 +252,7 @@ inline const FieldMap<VfkObpej> OBPEJ_MAP = withHist<VfkObpej>({
 });
 
 // ===========================================================================
-// 4. NEW COORDINATES
+// 4. NOVÉ SOUŘADNICE
 // ===========================================================================
 inline const FieldMap<VfkSPol> SPOL_MAP = {
     {"ID",             field(&VfkSPol::id)},
@@ -270,7 +270,7 @@ inline const FieldMap<VfkSPol> SPOL_MAP = {
 };
 
 // ===========================================================================
-// 5. AUTHOR / CHANGE
+// 5. AUTOR / ZMĚNA
 // ===========================================================================
 inline const FieldMap<VfkZpmz> ZPMZ_MAP = {
     {"KATUZE_KOD",             field(&VfkZpmz::ku)},
@@ -319,15 +319,15 @@ inline const FieldMap<VfkNzml> NZML_MAP = {
 };
 
 // ===========================================================================
-// Which group every block code belongs to (used also for untyped blocks,
-// e.g. code lists, so they end up in a sensible group in the export).
-// vfkGroupOf() gives the main group; vfkGroupsOf() all groups the block
-// appears in (SOBR is both in Graphics and in NewCoordinates).
+// Do které skupiny patří každý kód bloku (používá se i pro netypované bloky,
+// např. číselníky, aby v exportu skončily v rozumné skupině).
+// vfkGroupOf() vrací hlavní skupinu; vfkGroupsOf() všechny skupiny, ve kterých
+// se blok vyskytuje (SOBR je v Graphics i v NewCoordinates).
 // ===========================================================================
 inline VfkGroup vfkGroupOf(const QString &blockCode)
 {
     static const QHash<QString, VfkGroup> groups = {
-        // 1. graphics - prvky katastrální mapy
+        // 1. grafika - prvky katastrální mapy
         {"SOBR", VfkGroup::Graphics},  {"SBP", VfkGroup::Graphics},   {"SBM", VfkGroup::Graphics},
         {"HP", VfkGroup::Graphics},    {"OP", VfkGroup::Graphics},    {"OB", VfkGroup::Graphics},
         {"DPM", VfkGroup::Graphics},   {"OBBP", VfkGroup::Graphics},  {"ZVB", VfkGroup::Graphics},
@@ -346,9 +346,9 @@ inline VfkGroup vfkGroupOf(const QString &blockCode)
         // 3. BPEJ
         {"BDP", VfkGroup::Bpej},       {"HBPEJ", VfkGroup::Bpej},     {"OBPEJ", VfkGroup::Bpej},
         {"BDPG", VfkGroup::Bpej},      {"HBPEJG", VfkGroup::Bpej},    {"OBPEJG", VfkGroup::Bpej},
-        // 4. new coordinates
+        // 4. nové souřadnice
         {"SPOL", VfkGroup::NewCoordinates}, {"REZBP", VfkGroup::NewCoordinates},
-        // 5. author / change
+        // 5. autor / změna
         {"ZPMZ", VfkGroup::AuthorChange}, {"NZ", VfkGroup::AuthorChange},  {"NZZP", VfkGroup::AuthorChange},
         {"NZU", VfkGroup::AuthorChange},  {"NZML", VfkGroup::AuthorChange},
         {"RIZENI", VfkGroup::AuthorChange}, {"RIZKU", VfkGroup::AuthorChange},

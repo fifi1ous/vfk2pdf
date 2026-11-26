@@ -16,11 +16,49 @@ struct SeznamSouradnicData
     std::vector<QMap<QString, QString>> rows;   // klíče: cislo, y, x, kk, y_mer, x_mer, poznamka
 };
 
+// Jeden řádek výkazu výměr (= jeden díl, případně součtový řádek).
+struct VymeryRow
+{
+    // Klíče podle DesignConfig/vymery.h (Vymery::cells); prázdný klíč se nekreslí.
+    //   dosavadní stav: dos_parcela, dos_odkaz, dos_vymera_ha, dos_vymera_m2h, dos_vymera_m2,
+    //                   dos_druh, dos_vyuziti
+    //   nový stav:      nov_parcela, nov_odkaz, nov_vymera_ha, nov_vymera_m2h, nov_vymera_m2,
+    //                   nov_druh, nov_vyuziti, typ_stavby, stavba_vyuziti, zpusob_urceni
+    //   porovnání:      dil_z_kn, dil_z_pk, lv, dil_vymera_ha, dil_vymera_m2h, dil_vymera_m2,
+    //                   dil_oznaceni
+    QMap<QString, QString> values;
+
+    bool newGroup = false;   // první řádek nové dosavadní parcely → nad ním groupLine
+    bool newParcel = false;  // první řádek nové parcely nového stavu (jinak jen další díl → rowLine)
+    bool soucet   = false;   // součtový řádek → nad ním sumLine; plní jen dos_vymera_*, nov_vymera_*, dos_odkaz
+};
+
+// Výkaz dosavadního a nového stavu údajů KN – vstup pro Vymery (DesignConfig/vymery.h).
 struct VymeryData
 {
-    bool zuv = false;                           // způsob určení výměr is 2 → true otherwise false
-    bool difference = false;                    // if zuv is 2 and difference is 1 than true othewise false
-    std::vector<QMap<QString, QString>> rows;   // klíče: cislo, y, x, kk, y_mer, x_mer, poznamka
+    // Řádky v pořadí kreslení: skupiny dosavadních parcel, v nich nové parcely, v nich díly.
+    // Dosavadní parcela je vyplněná jen v prvním řádku skupiny, nová parcela jen v prvním
+    // řádku svých dílů. Poslední řádek je součtový (soucet = true).
+    std::vector<VymeryRow> rows;
+
+    // --- součty (m²) ---
+    int soucetDosavadni = 0;   // Σ výměr dosavadních parcel vstupujících do nového stavu
+    int soucetNovy      = 0;   // Σ výměr parcel nového stavu
+    int rozdil          = 0;   // soucetNovy − soucetDosavadni
+
+    // --- způsob určení výměr ---
+    // 2 = všechny parcely nového stavu mají výměru ze souřadnic (ZUV 2) → rozdíl jen
+    //     ze zaokrouhlení, nejvýše 2 m² (bod 14.6), poznámka Vymery::noteZaokrouhleni
+    // 0 = jinak → rozdíl v mezní odchylce (bod 14.10), poznámka Vymery::noteMezniOdchylka
+    int zuv = 0;
+
+    // ZUV 2 a |rozdil| > 2 m² → chyba v datech (builder vypíše varování, výkaz se přesto vytvoří)
+    bool rozdilMimoToleranci = false;
+
+    // Poznámky pod tabulkou, už vyplněné šablony z Vymery
+    // (např. "*1) Rozdíl +1 m2 vzniklý zaokrouhlením výměr …").
+    // Je-li rozdil ≠ 0, má součtový řádek dos_odkaz = "*1)" a tady je odpovídající text.
+    QStringList poznamky;
 };
 
 class VfkTableBuilder

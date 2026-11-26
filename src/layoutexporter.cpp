@@ -104,7 +104,7 @@ QJsonObject tableBlock(const Design &d, const SeznamSouradnicData &table, double
         {"id", d.id}, {"type", "TableBlock"}, {"locked", d.locked},
         {"variant", table.mereni ? "mereni" : "zakladni"},
         {"x", round2(x)}, {"y", round2(y)}, {"width", d.width},
-        // without the note – the editor adds it (it depends on text wrapping)
+        // bez poznámky – tu doplní editor (závisí na zalomení textu)
         {"height", round2(d.rowsTop + d.rowHeight * double(table.rows.size()))},
         {"font", d.font}, {"padding", 0.5},
         {"rowsTop", d.rowsTop}, {"rowHeight", d.rowHeight},
@@ -113,7 +113,7 @@ QJsonObject tableBlock(const Design &d, const SeznamSouradnicData &table, double
     };
 }
 
-// id -> {x, y} of the objects in the previous layout.json
+// id -> {x, y} objektů v předchozím layout.json
 QHash<QString, QPair<double, double>> previousPositions(const QJsonObject &previous)
 {
     QHash<QString, QPair<double, double>> out;
@@ -142,7 +142,7 @@ LayoutExporter::FieldValues LayoutExporter::valuesFromVfk(const VfkData &data)
     if (!v.contains(QStringLiteral("vyhotovitel")) && !a.header.jmeno.isEmpty())
         v[QStringLiteral("vyhotovitel")] = a.header.jmeno;
 
-    // only the code is in the VFK, the name has to come from a číselník / the user
+    // ve VFK je jen kód, název musí dodat číselník / uživatel
     if (!a.zpmz.empty() && a.zpmz.front().ku != 0)
         v[QStringLiteral("katastralni_uzemi")] = QString::number(a.zpmz.front().ku);
 
@@ -166,7 +166,7 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
 
     QJsonArray objects;
 
-    // popisové pole – bottom of the sheet, centred
+    // popisové pole – dole na listu, na střed
     const Popispole pp;
     {
         const bool unset = pp.defaultX == 0.0 && pp.defaultY == 0.0;
@@ -176,7 +176,7 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         objects.append(fixedBlock(pp, fieldValues, x, y));
     }
 
-    // seznam souřadnic – top left, the variant follows the data
+    // seznam souřadnic – vlevo nahoře, varianta podle dat
     const SeznamSouradnicData table = VfkTableBuilder::seznamSouradnic(data);
     if (table.mereni) {
         const SeznamSouradnicMereni d;

@@ -8,8 +8,8 @@
 
 #include "structures.h"
 
-// Writes layout.json – the input of the HTML editor (editor/layout2pdf.html),
-// which draws the preview and the final PDF.
+// Zapisuje layout.json – vstup HTML editoru (editor/layout2pdf.html),
+// který kreslí náhled a výsledné PDF.
 //
 // layout.json
 //   version, source { vfk, exported }
@@ -17,11 +17,11 @@
 //   styles  { lines { thin, medium } }                     – mm
 //   objects [ FixedBlock | TableBlock ]
 //
-// All positions are in mm, origin = top left corner of the sheet, y down.
-// Every object has a stable "id"; when the target file already exists, the
-// positions (x, y) of unlocked objects are taken over from it, so re-exporting
-// keeps what the user moved in the editor.
-// sheet of the plan, mm
+// Všechny pozice jsou v mm, počátek = levý horní roh listu, osa y dolů.
+// Každý objekt má stálé "id"; když cílový soubor už existuje, převezmou
+// se z něj pozice (x, y) nezamčených objektů, takže opakovaný export
+// zachová, co uživatel v editoru přesunul.
+// list plánu, mm
 struct LayoutSheet
 {
     QString format = QStringLiteral("A4");
@@ -35,8 +35,8 @@ class LayoutExporter
 public:
     using Sheet = LayoutSheet;
 
-    // values of the popisové pole fields (key -> text); they override the
-    // values derived from the VFK (cislo_planu, vyhotovitel, ...)
+    // hodnoty polí popisového pole (klíč -> text); přepisují
+    // hodnoty odvozené z VFK (cislo_planu, vyhotovitel, ...)
     using FieldValues = QHash<QString, QString>;
 
     static QJsonObject build(const VfkData &data,
@@ -45,13 +45,13 @@ public:
                              const Sheet &sheet = Sheet{},
                              const QString &sourcePath = QString());
 
-    // build() + write the file (reads the previous file first, see above)
+    // build() + zápis souboru (nejdřív načte předchozí soubor, viz výše)
     static bool exportLayout(const VfkData &data, const QString &filePath,
                              const FieldValues &values = {},
                              const Sheet &sheet = Sheet{},
                              const QString &sourcePath = QString());
 
-    // field values that can be read from the VFK
+    // hodnoty polí, které lze vyčíst z VFK
     static FieldValues valuesFromVfk(const VfkData &data);
 };
 
