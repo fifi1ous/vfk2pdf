@@ -3,6 +3,7 @@
 #include <QTextStream>
 #include <cstdio>
 
+#include "layoutexporter.h"
 #include "processvfk.h"
 #include "vfk_maps.h"
 
@@ -58,7 +59,8 @@ int main(int argc, char *argv[])
     QTextStream out(stdout);
     out.setEncoding(QStringConverter::Utf8);
 
-    // Usage: load_vfk [input.vfk] [output.json]   (input defaults to the sample in data/)
+    // Usage: load_vfk [input.vfk] [output.json] [layout.json]   (input defaults to the sample in data/)
+    //   output.json – all VFK data, layout.json – input of editor/layout2pdf.html
     const QString path = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QStringLiteral(VFK_SAMPLE_PATH);
     if (!ProcessVFK::loadVFK(path))
         return 1;
@@ -164,6 +166,12 @@ int main(int argc, char *argv[])
         if (!ProcessVFK::exportJson(jsonPath))
             return 1;
         out << "\nExport: " << jsonPath << "\n";
+    }
+    if (argc > 3) {
+        const QString layoutPath = QString::fromLocal8Bit(argv[3]);
+        if (!LayoutExporter::exportLayout(ProcessVFK::getData(), layoutPath, {}, LayoutExporter::Sheet{}, path))
+            return 1;
+        out << "Layout: " << layoutPath << "\n";
     }
     return 0;
 }

@@ -7,9 +7,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core)
 
-add_executable(load_vfk
-    src/main.cpp
+# Default input file used when no path is passed on the command line
+set(VFK_SAMPLE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03286_vfk.vfk")
 
+# ---------------------------------------------------------------- core library
+# parser + table builder + layout exporter, shared by the app and the tests
+add_library(vfk_core STATIC
     # structures
     src/structures.h
     src/DesignConfig/popispole.h
@@ -28,15 +31,48 @@ add_executable(load_vfk
     src/layoutexporter.cpp
     src/vfktablebuilder.cpp
 )
+target_include_directories(vfk_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(vfk_core PUBLIC VFK_SAMPLE_PATH="${VFK_SAMPLE_PATH}")
+target_link_libraries(vfk_core PUBLIC Qt6::Core)
 
-target_include_directories(load_vfk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# ---------------------------------------------------------------- app
+add_executable(load_vfk src/main.cpp)
+target_link_libraries(load_vfk PRIVATE vfk_core)
 
-# Default input file used when no path is passed on the command line
-target_compile_definitions(load_vfk PRIVATE
-    VFK_SAMPLE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03286_vfk.vfk"
-)
+# ---------------------------------------------------------------- test run
+# test_layout [input.vfk] [layout.json]  ->  layout.json (+ checks)
+add_executable(test_layout tests/test_layout.cpp)
+target_link_libraries(test_layout PRIVATE vfk_core)
 
-target_link_libraries(load_vfk PRIVATE Qt6::Core)
+enable_testing()
+add_test(NAME layout_export_03286
+         COMMAND test_layout ${VFK_SAMPLE_PATH} ${CMAKE_BINARY_DIR}/test-run/layout_03286.json)
+add_test(NAME layout_export_03297
+         COMMAND test_layout ${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03297_vfk.vfk
+                 ${CMAKE_BINARY_DIR}/test-run/layout_03297.json)
+
+# whole chain: VFK -> layout.json -> PDF (the PDF step needs node; without it,
+# open the json in editor/layout2pdf.html)
+#   cmake --build . --target test_run
+find_program(NODE_EXECUTABLE node)
+set(TEST_RUN_DIR ${CMAKE_BINARY_DIR}/test-run)
+set(TEST_RUN_COMMANDS
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_RUN_DIR}
+    COMMAND $<TARGET_FILE:test_layout> ${VFK_SAMPLE_PATH} ${TEST_RUN_DIR}/layout_03286.json
+    COMMAND $<TARGET_FILE:test_layout> ${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03297_vfk.vfk
+            ${TEST_RUN_DIR}/layout_03297.json)
+if(NODE_EXECUTABLE)
+    list(APPEND TEST_RUN_COMMANDS
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/editor/layout2pdf-cli.js
+                ${TEST_RUN_DIR}/layout_03286.json ${TEST_RUN_DIR}/gp_03286.pdf --empty-fields
+        COMMAND ${NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/editor/layout2pdf-cli.js
+                ${TEST_RUN_DIR}/layout_03297.json ${TEST_RUN_DIR}/gp_03297.pdf --empty-fields)
+endif()
+add_custom_target(test_run ${TEST_RUN_COMMANDS}
+    DEPENDS test_layout
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    COMMENT "Test run: VFK -> layout.json -> PDF (${TEST_RUN_DIR})"
+    VERBATIM)
 
 include(GNUInstallDirs)
 

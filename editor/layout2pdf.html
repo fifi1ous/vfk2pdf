@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>vfk2pdf – editor</title>
+<style>
+  :root { --fg: #1d232a; --muted: #67707a; --line: #d6dbe0; --accent: #1f5fa8; --bg: #e9ecef; --warn: #b3261e; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg);
+         display: grid; grid-template-columns: 340px 1fr; height: 100vh; overflow: hidden; }
+  aside { padding: 18px; border-right: 1px solid var(--line); background: #fff; overflow: auto; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  h1 { font-size: 17px; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 8px; }
+  #drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 16px 12px; text-align: center; cursor: pointer;
+          color: var(--muted); transition: border-color .15s, background .15s; }
+  #drop.over { border-color: var(--accent); background: #eef4fb; }
+  #drop strong { color: var(--fg); display: block; word-break: break-all; }
+  label { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+  label.file { display: block; font-size: 13px; }
+  label.file input { display: block; margin-top: 3px; font-size: 12px; width: 100%; }
+  .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+  button, select { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  tr.sel td { background: #eef4fb; }
+  td input { width: 58px; font: inherit; padding: 1px 3px; text-align: right; border: 1px solid var(--line); border-radius: 3px; }
+  td input:disabled { border-color: transparent; background: transparent; color: var(--fg); }
+
+  .toolbar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: #fff; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs button.on { background: var(--fg); border-color: var(--fg); color: #fff; }
+  .spacer { flex: 1; }
+  #status { padding: 6px 12px; font-size: 13px; border-bottom: 1px solid var(--line); background: #fafbfc; min-height: 32px; }
+  #status.error { color: var(--warn); background: #fdf0f0; }
+  #dirty { color: var(--warn); font-size: 12px; }
+
+  #layoutView { flex: 1; overflow: auto; padding: 24px; min-height: 0; }
+  #sheet { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); margin: 0 auto; }
+  .obj { position: absolute; touch-action: none; user-select: none; }
+  .obj canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+  .obj .frame { position: absolute; border: 1px dashed transparent; pointer-events: none; }
+  .obj.movable { cursor: grab; }
+  .obj.movable:hover .frame { border-color: #8fb3dc; }
+  .obj.sel .frame { border: 1.5px solid var(--accent); }
+  .obj.dragging { cursor: grabbing; }
+  .obj.locked { cursor: not-allowed; }
+  .obj .tag { position: absolute; left: 0; top: -20px; font-size: 11px; background: var(--accent); color: #fff;
+              padding: 1px 6px; border-radius: 3px; white-space: nowrap; display: none; pointer-events: none; }
+  .obj.sel .tag, .obj.dragging .tag { display: block; }
+  .obj.overlap .frame { border: 1.5px solid var(--warn); }
+  .obj.overlap .tag { background: var(--warn); }
+  #pdfView { flex: 1; border: 0; width: 100%; background: #525659; }
+  .empty { flex: 1; display: grid; place-items: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>vfk2pdf</h1>
+  <p class="sub">layout.json → geometrický plán (PDF)</p>
+
+  <div id="drop" tabindex="0">
+    <strong id="dropName">Drop layout.json here</strong>
+    or click to choose the file
+    <input id="layoutFile" type="file" accept=".json,application/json" hidden>
+  </div>
+
+  <h2>Objects</h2>
+  <table id="objects"><tr><td class="hint">No layout loaded.</td></tr></table>
+  <p class="hint">Drag an object on the sheet, or type x / y (mm from the top left corner of the sheet).
+    Arrow keys move the selected object by 0.1 mm, with Shift by 1 mm. 🔒 = locked in the design (popisové pole).</p>
+
+  <h2>Options</h2>
+  <label><input type="checkbox" id="optEmpty" checked> Show empty fields as <code>{key}</code></label>
+  <label><input type="checkbox" id="optBoxes"> Frame every object in the PDF (debug)</label>
+  <label><input type="checkbox" id="optEmbed" checked> Attach layout.json to the PDF</label>
+
+  <h2>Font (optional)</h2>
+  <label class="file">Regular TTF<input type="file" id="fontRegular" accept=".ttf,.otf"></label>
+  <label class="file">Bold TTF<input type="file" id="fontBold" accept=".ttf,.otf"></label>
+  <p class="hint">Default: Liberation Serif (same metrics as Times New Roman). For the real Times New Roman pick
+    <code>C:\Windows\Fonts\times.ttf</code> and <code>timesbd.ttf</code>.</p>
+</aside>
+
+<main>
+  <div class="toolbar">
+    <div class="tabs">
+      <button id="tabLayout" class="on">Layout</button>
+      <button id="tabPdf">PDF</button>
+    </div>
+    <select id="zoom" title="Zoom">
+      <option value="fit">Fit</option>
+      <option value="1.89">50 %</option>
+      <option value="2.83">75 %</option>
+      <option value="3.78">100 %</option>
+      <option value="5.67">150 %</option>
+      <option value="7.56">200 %</option>
+    </select>
+    <span class="spacer"></span>
+    <span id="dirty" hidden>positions changed – save layout.json</span>
+    <button id="btnSave" disabled>Save layout.json</button>
+    <button id="btnPdf" class="primary" disabled>Download PDF</button>
+  </div>
+  <div id="status">Load layout.json written by <code>test_layout</code> / <code>load_vfk</code>.</div>
+  <div id="layoutView"><div class="empty" id="placeholder">The sheet appears here.</div><div id="sheet" hidden></div></div>
+  <iframe id="pdfView" hidden title="PDF preview"></iframe>
+</main>
+
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/fontkit.umd.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
+<script src="fonts/liberation-serif.js"></script>
+<script src="layout2pdf.js"></script>
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const PDFJS = window.pdfjsLib;
+  // the worker script is loaded above (globalThis.pdfjsWorker) -> pdf.js runs it in the page,
+  // which works also from file:// where real workers are blocked
+  const BLEED = Layout2Pdf.BLEED;
+
+  let layout = null, layoutName = "layout.json", fileHandle = null;
+  let selectedId = null, dirty = false, pdfUrl = null, renderGen = 0;
+  let pxPerMm = 3;                      // current zoom
+  const views = new Map();              // id -> { el, w, h, bytes }
+
+  // ------------------------------------------------------------------ helpers
+  const r1 = (v) => Math.round(v * 10) / 10;
+  function status(msg, isError) {
+    $("status").textContent = msg;
+    $("status").classList.toggle("error", !!isError);
+  }
+  function setDirty(v) { dirty = v; $("dirty").hidden = !v; }
+  async function readFile(input) {
+    const f = input.files && input.files[0];
+    return f ? new Uint8Array(await f.arrayBuffer()) : null;
+  }
+  async function renderOpts() {
+    const regular = await readFile($("fontRegular"));
+    return {
+      PDFLib, fontkit,
+      fonts: {
+        regular: regular || VFK2PDF_FONTS.regular,
+        bold: (await readFile($("fontBold"))) || regular || VFK2PDF_FONTS.bold,
+      },
+      showEmptyFields: $("optEmpty").checked,
+      drawBoxes: $("optBoxes").checked,
+      embedLayout: $("optEmbed").checked,
+    };
+  }
+  const objById = (id) => (layout.objects || []).find((o) => o.id === id);
+  const sheetSize = () => layout.sheet || { width: 210, height: 297 };
+
+  // ------------------------------------------------------------------ load
+  async function loadLayout(file, handle) {
+    if (dirty && !confirm("Positions were changed and not saved. Load another layout anyway?")) return;
+    try {
+      const json = JSON.parse(await file.text());
+      if (typeof json !== "object" || json === null) throw new Error("not a JSON object");
+      layout = json;
+      layout.objects = layout.objects || [];
+      layoutName = file.name;
+      fileHandle = handle || null;
+      selectedId = null;
+      setDirty(false);
+      $("dropName").textContent = file.name;
+      $("btnSave").disabled = $("btnPdf").disabled = false;
+      await buildSheet();
+    } catch (e) {
+      console.error(e);
+      status("Cannot read " + file.name + ": " + e.message, true);
+    }
+  }
+
+  // ------------------------------------------------------------------ sheet view
+  function fitZoom() {
+    const s = sheetSize();
+    const box = $("layoutView");
+    return Math.max(1, Math.min((box.clientWidth - 48) / s.width, (box.clientHeight - 48) / s.height));
+  }
+
+  // every object -> one-page PDF -> canvas (exactly what goes to the final PDF)
+  async function buildSheet() {
+    const gen = ++renderGen;
+    status("Drawing objects…");
+    const opts = await renderOpts();
+    views.clear();
+    const sheet = $("sheet");
+    sheet.innerHTML = "";
+    $("placeholder").hidden = true;
+    sheet.hidden = false;
+
+    const skipped = [];
+    for (const obj of layout.objects) {
+      const r = await Layout2Pdf.renderObject(obj, opts);
+      if (gen !== renderGen) return;            // a newer build started
+      if (!r) { skipped.push(obj.id + " (" + obj.type + ")"); continue; }
+
+      const el = document.createElement("div");
+      el.className = "obj " + (obj.locked ? "locked" : "movable");
+      el.dataset.id = obj.id;
+      el.innerHTML = `<canvas></canvas><div class="frame"></div><div class="tag"></div>`;
+      el.title = obj.locked ? obj.id + " – locked in the design" : obj.id + " – drag to move";
+      sheet.appendChild(el);
+      views.set(obj.id, { el, w: r.width, h: r.height, bytes: r.bytes });
+      if (!obj.locked) attachDrag(el, obj);
+      el.addEventListener("pointerdown", () => select(obj.id));
+    }
+    await applyZoom();
+    if (gen !== renderGen) return;
+    showObjects();
+    status(`${views.size} object(s) – drag the unlocked ones, then “Save layout.json”.` +
+           (skipped.length ? " Skipped (unknown type): " + skipped.join(", ") : ""));
+  }
+
+  async function applyZoom() {
+    const z = $("zoom").value;
+    pxPerMm = z === "fit" ? fitZoom() : parseFloat(z);
+    const s = sheetSize();
+    const sheet = $("sheet");
+    sheet.style.width = s.width * pxPerMm + "px";
+    sheet.style.height = s.height * pxPerMm + "px";
+    const dpr = window.devicePixelRatio || 1;
+    for (const [id, v] of views) {
+      placeView(id);
+      const canvas = v.el.querySelector("canvas");
+      const pdf = await PDFJS.getDocument({ data: v.bytes.slice(), isEvalSupported: false }).promise;
+      const page = await pdf.getPage(1);
+      const vp = page.getViewport({ scale: (pxPerMm * dpr) / Layout2Pdf.MM });
+      canvas.width = Math.ceil(vp.width);
+      canvas.height = Math.ceil(vp.height);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+      pdf.destroy();
+    }
+  }
+
+  // DOM position of an object from layout x/y (the canvas has BLEED around the object)
+  function placeView(id) {
+    const v = views.get(id), o = objById(id);
+    if (!v || !o) return;
+    Object.assign(v.el.style, {
+      left: (o.x - BLEED) * pxPerMm + "px", top: (o.y - BLEED) * pxPerMm + "px",
+      width: (v.w + 2 * BLEED) * pxPerMm + "px", height: (v.h + 2 * BLEED) * pxPerMm + "px",
+    });
+    Object.assign(v.el.querySelector(".frame").style, {
+      left: BLEED * pxPerMm + "px", top: BLEED * pxPerMm + "px",
+      width: v.w * pxPerMm + "px", height: v.h * pxPerMm + "px",
+    });
+    const tag = v.el.querySelector(".tag");
+    tag.style.left = BLEED * pxPerMm + "px";
+    tag.textContent = `${id}${o.locked ? " 🔒" : ""}  x ${o.x.toFixed(1)}  y ${o.y.toFixed(1)} mm`;
+    markOverlaps();
+  }
+
+  // red frame when objects overlap or leave the sheet
+  function markOverlaps() {
+    const s = sheetSize();
+    const boxes = [...views].map(([id, v]) => { const o = objById(id); return { id, x: o.x, y: o.y, w: v.w, h: v.h, el: v.el }; });
+    for (const a of boxes) {
+      const outside = a.x < 0 || a.y < 0 || a.x + a.w > s.width + 1e-6 || a.y + a.h > s.height + 1e-6;
+      const hit = boxes.some((b) => b !== a && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
+      a.el.classList.toggle("overlap", outside || hit);
+    }
+  }
+
+  function moveTo(obj, x, y) {
+    const s = sheetSize(), v = views.get(obj.id);
+    obj.x = r1(Math.min(Math.max(x, 0), s.width - v.w));
+    obj.y = r1(Math.min(Math.max(y, 0), s.height - v.h));
+    placeView(obj.id);
+    setDirty(true);
+  }
+
+  function attachDrag(el, obj) {
+    let start = null;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      start = { px: e.clientX, py: e.clientY, x: obj.x, y: obj.y };
+      el.classList.add("dragging");
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      moveTo(obj, start.x + (e.clientX - start.px) / pxPerMm, start.y + (e.clientY - start.py) / pxPerMm);
+    });
+    const end = () => {
+      if (!start) return;
+      start = null;
+      el.classList.remove("dragging");
+      showObjects();
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+
+  function select(id) {
+    selectedId = id;
+    for (const [vid, v] of views) v.el.classList.toggle("sel", vid === id);
+    showObjects();
+  }
+
+  // ------------------------------------------------------------------ object table
+  function showObjects() {
+    const t = $("objects");
+    if (!layout || layout.objects.length === 0) {
+      t.innerHTML = '<tr><td class="hint">The layout has no objects – an empty sheet.</td></tr>';
+      return;
+    }
+    t.innerHTML = "<tr><th>id</th><th>x</th><th>y</th><th>w×h</th></tr>";
+    for (const o of layout.objects) {
+      const v = views.get(o.id);
+      const tr = document.createElement("tr");
+      tr.className = o.id === selectedId ? "sel" : "";
+      tr.innerHTML = `<td>${o.id}${o.locked ? " 🔒" : ""}${o.rows ? ` <span class="hint">(${o.rows.length} ř.)</span>` : ""}</td>` +
+        `<td><input type="number" step="0.1" value="${o.x}" ${o.locked || !v ? "disabled" : ""} data-k="x"></td>` +
+        `<td><input type="number" step="0.1" value="${o.y}" ${o.locked || !v ? "disabled" : ""} data-k="y"></td>` +
+        `<td>${o.width}×${v ? v.h.toFixed(1) : o.height}</td>`;
+      tr.addEventListener("click", () => views.has(o.id) && select(o.id));
+      tr.querySelectorAll("input").forEach((inp) => inp.addEventListener("change", () => {
+        const val = parseFloat(inp.value);
+        if (isNaN(val)) return;
+        moveTo(o, inp.dataset.k === "x" ? val : o.x, inp.dataset.k === "y" ? val : o.y);
+        showObjects();
+      }));
+      t.appendChild(tr);
+    }
+  }
+
+  // ------------------------------------------------------------------ save / PDF
+  async function saveLayout() {
+    const json = JSON.stringify(layout, null, 4) + "\n";
+    try {
+      if (window.showSaveFilePicker) {
+        if (!fileHandle)
+          fileHandle = await window.showSaveFilePicker({
+            suggestedName: layoutName,
+            types: [{ description: "layout.json", accept: { "application/json": [".json"] } }],
+          });
+        const w = await fileHandle.createWritable();
+        await w.write(json);
+        await w.close();
+        status("Saved " + fileHandle.name + ". The C++ export keeps these positions on the next run.");
+      } else {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        a.download = layoutName;
+        a.click();
+        status("Downloaded " + layoutName + " – replace the original file with it, so the C++ export keeps the positions.");
+      }
+      setDirty(false);
+    } catch (e) {
+      if (e.name !== "AbortError") status("Saving failed: " + e.message, true);
+    }
+  }
+
+  async function makePdf() {
+    status("Creating PDF…");
+    const t0 = performance.now();
+    const { bytes, report } = await Layout2Pdf.render(layout, await renderOpts());
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    pdfUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    status(`PDF: ${report.filter((r) => !r.skipped).length} object(s) as Form XObjects, ` +
+           `${(bytes.length / 1024).toFixed(0)} kB, ${Math.round(performance.now() - t0)} ms`);
+    return pdfUrl;
+  }
+
+  async function showPdfTab() {
+    $("tabPdf").classList.add("on"); $("tabLayout").classList.remove("on");
+    $("layoutView").hidden = true; $("pdfView").hidden = false;
+    if (layout) { try { $("pdfView").src = await makePdf(); } catch (e) { console.error(e); status("PDF failed: " + e.message, true); } }
+  }
+  function showLayoutTab() {
+    $("tabLayout").classList.add("on"); $("tabPdf").classList.remove("on");
+    $("layoutView").hidden = false; $("pdfView").hidden = true;
+  }
+
+  // ------------------------------------------------------------------ UI wiring
+  const drop = $("drop");
+  drop.addEventListener("click", async () => {
+    if (window.showOpenFilePicker) {   // keeps a handle -> "Save" writes back to the same file
+      try {
+        const [h] = await window.showOpenFilePicker({ types: [{ description: "layout.json", accept: { "application/json": [".json"] } }] });
+        loadLayout(await h.getFile(), h);
+      } catch (e) { if (e.name !== "AbortError") $("layoutFile").click(); }
+    } else $("layoutFile").click();
+  });
+  $("layoutFile").addEventListener("change", (e) => e.target.files[0] && loadLayout(e.target.files[0]));
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove("over")));
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  document.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    const item = e.dataTransfer.items && e.dataTransfer.items[0];
+    const handle = item && item.getAsFileSystemHandle ? await item.getAsFileSystemHandle().catch(() => null) : null;
+    if (e.dataTransfer.files[0]) loadLayout(e.dataTransfer.files[0], handle && handle.kind === "file" ? handle : null);
+  });
+
+  $("tabLayout").addEventListener("click", showLayoutTab);
+  $("tabPdf").addEventListener("click", showPdfTab);
+  $("zoom").addEventListener("change", () => layout && applyZoom());
+  window.addEventListener("resize", () => layout && $("zoom").value === "fit" && applyZoom());
+  ["optEmpty", "fontRegular", "fontBold"].forEach((id) => $(id).addEventListener("change", () => layout && buildSheet()));
+  ["optBoxes", "optEmbed"].forEach((id) => $(id).addEventListener("change", () => !$("pdfView").hidden && showPdfTab()));
+  $("btnSave").addEventListener("click", saveLayout);
+  $("btnPdf").addEventListener("click", async () => {
+    try {
+      const a = document.createElement("a");
+      a.href = await makePdf();
+      a.download = layoutName.replace(/\.json$/i, "") + ".pdf";
+      a.click();
+    } catch (e) { status("PDF failed: " + e.message, true); }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!layout || !selectedId || e.target.tagName === "INPUT") return;
+    const o = objById(selectedId);
+    if (!o || o.locked) return;
+    const step = e.shiftKey ? 1 : 0.1;
+    const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    moveTo(o, o.x + d[0], o.y + d[1]);
+    showObjects();
+  });
+  window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+  if (!window.PDFLib || !window.fontkit || !window.pdfjsLib || !window.VFK2PDF_FONTS)
+    status("Missing vendor/ or fonts/ files next to layout2pdf.html.", true);
+})();
+</script>
+</body>
+</html>
