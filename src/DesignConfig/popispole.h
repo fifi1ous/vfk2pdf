@@ -83,7 +83,7 @@ struct Popispole
 
     // --- pevné texty ---
     std::vector<PopisPoleText> texts = {
-        { 0.0, 0.0, 51.3, 12.2, QStringLiteral("GEOMETRICKÝ PLÁN pro "), 14, true, HAlign::Left, VAlign::Top },  // B34:D35
+        { 0.0, 0.5, 51.3, 12.2, QStringLiteral("GEOMETRICKÝ PLÁN pro "), 14, true, HAlign::Left, VAlign::Top },  // B34:D35
         { 51.6, 0.0, 62.4, 5.0, QStringLiteral("Geometrický plán ověřil autorizovaný zeměměřický inženýr: "), 6, true, HAlign::Center, VAlign::Top },  // F34:I34
         { 115.6, 0.0, 64.0, 5.0, QStringLiteral("Stejnopis ověřil autorizovaný zeměměřický inženýr: "), 6, true, HAlign::Center, VAlign::Top },  // K34:O34
         { 51.6, 5.0, 16.9, 7.1, QStringLiteral("Jméno, příjmení: "), 6, false, HAlign::Left, VAlign::Top },  // F35:G35
