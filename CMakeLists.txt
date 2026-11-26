@@ -19,6 +19,7 @@ add_library(vfk_core STATIC
     src/DesignConfig/seznamsouradnic.h
     src/DesignConfig/vymery.h
     src/DesignConfig/grafika.h
+    src/DesignConfig/mapoveznacky.h
 
     # maps
     src/vfk_maps.h
@@ -56,9 +57,22 @@ target_compile_definitions(load_vfk PRIVATE
     VFK_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
     VFK_OUTPUT_DIR="${VFK_OUTPUT_DIR}")
 
+# On Windows the built exes (load_vfk, test_layout) need Qt6Core.dll and the MinGW
+# runtime DLLs; during the build they are not on PATH (exit 0xC0000135),
+# so prepend Qt's bin dir and the compiler's bin dir when they run during the build.
+set(_vfk_run_env "")
+if(WIN32)
+    get_filename_component(_vfk_cxx_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(TO_NATIVE_PATH "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}" _vfk_qt_bin)
+    file(TO_NATIVE_PATH "${_vfk_cxx_bin}" _vfk_cxx_bin)
+    set(_vfk_run_env ${CMAKE_COMMAND} -E env
+        --modify "PATH=path_list_prepend:${_vfk_qt_bin}"
+        --modify "PATH=path_list_prepend:${_vfk_cxx_bin}"
+        --)
+endif()
 if(VFK_EXPORT_ON_BUILD)
     add_custom_command(TARGET load_vfk POST_BUILD
-        COMMAND $<TARGET_FILE:load_vfk> --quiet "${VFK_INPUT}"
+        COMMAND ${_vfk_run_env} $<TARGET_FILE:load_vfk> --quiet "${VFK_INPUT}"
         WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
         COMMENT "Exporting JSON + layout JSON from ${VFK_INPUT} -> ${VFK_OUTPUT_DIR}"
         VERBATIM)
@@ -83,8 +97,8 @@ find_program(NODE_EXECUTABLE node)
 set(TEST_RUN_DIR ${CMAKE_BINARY_DIR}/test-run)
 set(TEST_RUN_COMMANDS
     COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_RUN_DIR}
-    COMMAND $<TARGET_FILE:test_layout> ${VFK_SAMPLE_PATH} ${TEST_RUN_DIR}/layout_03286.json
-    COMMAND $<TARGET_FILE:test_layout> ${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03297_vfk.vfk
+    COMMAND ${_vfk_run_env} $<TARGET_FILE:test_layout> ${VFK_SAMPLE_PATH} ${TEST_RUN_DIR}/layout_03286.json
+    COMMAND ${_vfk_run_env} $<TARGET_FILE:test_layout> ${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03297_vfk.vfk
             ${TEST_RUN_DIR}/layout_03297.json)
 if(NODE_EXECUTABLE)
     list(APPEND TEST_RUN_COMMANDS

@@ -152,6 +152,7 @@
       showEmptyFields: $("optEmpty").checked,
       drawBoxes: $("optBoxes").checked,
       embedLayout: $("optEmbed").checked,
+      styles: layout && layout.styles,   // mapové značky pro grafické znázornění
     };
   }
   const objById = (id) => (layout.objects || []).find((o) => o.id === id);

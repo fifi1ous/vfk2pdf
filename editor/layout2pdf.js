@@ -126,6 +126,72 @@
     });
   }
 
+
+  // ------------------------------------------------------------------ mapové značky (bod 10)
+  // styles.mapSigns z layout.json: widths, lineTypes, boundaries, signs
+
+  // kód čáry "0.186" → { width mm, dash [mm] }
+  function lineStyleOf(mapSigns, code, fallbackWidth) {
+    const c = String(code || "0.012");
+    const druh = c.slice(0, 4), spec = c.slice(4, 5);
+    const lib = mapSigns || {};
+    const width = (lib.widths && lib.widths[spec]) || fallbackWidth || 0.18;
+    const t = lib.lineTypes && lib.lineTypes[druh];
+    return { width, dash: t && t.dash ? t.dash : [] };
+  }
+
+  // lomená čára v pt (osa y nahoru) daným stylem; čárkování průběžně přes lomy
+  function strokePolyline(page, PDFLib, pts, color, style) {
+    if (pts.length < 2) return;
+    const H = page.getHeight();
+    const d = pts.map((p, i) => (i ? "L" : "M") + p.x.toFixed(3) + " " + (H - p.y).toFixed(3)).join(" ");
+    page.drawSvgPath(d, {
+      x: 0, y: H,
+      borderColor: color,
+      borderWidth: style.width * MM,
+      borderDashArray: style.dash && style.dash.length ? style.dash.map((v) => v * MM) : undefined,
+      borderLineCap: style.dash && style.dash.length ? PDFLib.LineCapStyle.Butt : PDFLib.LineCapStyle.Round,
+    });
+  }
+
+  // bodová značka: prvky v mm (osa y nahoru), vztažný bod `at` v pt, natočení v rad
+  function drawSign(page, PDFLib, sign, at, angle, color, scale) {
+    if (!sign || !sign.prims) return;
+    const k = (scale || 1) * MM, ca = Math.cos(angle || 0), sa = Math.sin(angle || 0);
+    const T = (x, y) => ({ x: at.x + k * (x * ca - y * sa), y: at.y + k * (x * sa + y * ca) });
+    const H = page.getHeight();
+    const svg = (pts, close) =>
+      pts.map((p, i) => (i ? "L" : "M") + p.x.toFixed(3) + " " + (H - p.y).toFixed(3)).join(" ") + (close ? " Z" : "");
+    const arcPts = (cx, cy, r, a0, a1) => {
+      const n = Math.max(6, Math.ceil(Math.abs(a1 - a0) / 10));
+      const out = [];
+      for (let i = 0; i <= n; i++) {
+        const a = ((a0 + ((a1 - a0) * i) / n) * Math.PI) / 180;
+        out.push(T(cx + r * Math.cos(a), cy + r * Math.sin(a)));
+      }
+      return out;
+    };
+    for (const p of sign.prims) {
+      const v = p.pts || [], w = (p.width || 0.1) * k;
+      let pts, close = false, fill = !!p.fill;
+      switch (p.kind) {
+        case "polyline": pts = []; for (let i = 0; i + 1 < v.length; i += 2) pts.push(T(v[i], v[i + 1])); break;
+        case "polygon":  pts = []; for (let i = 0; i + 1 < v.length; i += 2) pts.push(T(v[i], v[i + 1])); close = true; break;
+        case "circle":   pts = arcPts(v[0], v[1], v[2], 0, 360); close = true; break;
+        case "arc":      pts = arcPts(v[0], v[1], v[2], v[3], v[4]); break;
+        case "dot":      pts = arcPts(v[0], v[1], v[2], 0, 360); close = true; fill = true; break;
+        default: continue;
+      }
+      if (pts.length < 2) continue;
+      page.drawSvgPath(svg(pts, close), {
+        x: 0, y: H,
+        color: fill ? color : undefined,
+        borderColor: color, borderWidth: w,
+        borderLineCap: PDFLib.LineCapStyle.Round,
+      });
+    }
+  }
+
   // ------------------------------------------------------------------ objects
 
   const blocks = {
@@ -269,9 +335,13 @@
 
         // ---- čáry: rušené a dosavadní černě, nové červeně navrch
         const order = { cancelled: 0, existing: 1, new: 2 };
+        const mapSigns = ctx.styles && ctx.styles.mapSigns;
         for (const l of [...lines].sort((a, b) => (order[a.state] || 0) - (order[b.state] || 0))) {
           const c = l.state === "new" ? RED : BLACK;
-          for (let i = 1; i < l.path.length; i++) line(l.path[i - 1], l.path[i], c, lw);
+          // kód čáry: u prvku (např. hranice k. ú.), jinak tenká plná 0.012 (bod 17.8)
+          const b = l.sign && mapSigns && mapSigns.boundaries && mapSigns.boundaries[l.sign];
+          const code = l.lineCode || (b && b.lineCode) || st.lineCode || "0.012";
+          strokePolyline(page, ctx.PDFLib, l.path, c, lineStyleOf(mapSigns, code, st.lineWidth));
         }
 
         // ---- škrtnutí rušených čar: dvě krátké červené čárky kolmo uprostřed úseku
@@ -319,15 +389,18 @@
             else if (angle <= -Math.PI / 2 + 1e-6) angle += Math.PI;
             const n = { x: -Math.sin(angle), y: Math.cos(angle) };
             const at = add(mul(add(a, b), 0.5), mul(n, lOff + capH(lSize) / 2));
-            centeredText(st.lengthsInParentheses ? "(" + txt + ")" : txt, at, angle, lSize, RED);
+            centeredText(st.lengthsInParentheses ? "(" + txt + ")" : txt, at, angle, lSize,
+              st.redLengths ? RED : BLACK);
           });
         }
 
         // ---- parcelní čísla (úhel v gradech), rušená přeškrtnutá červeně
         const pSize = st.parcelLabelSize || 10;
+        const textTops = [];   // horní okraj číslic každého parcelního čísla (pro značky nad ním)
         for (const t of obj.texts || []) {
+          { const a = P(t.y, t.x); textTops.push({ x: a.x, y: a.y + capH(pSize) / 2 }); }
           const at = P(t.y, t.x);
-          const angle = ((t.angle || 0) * Math.PI) / 200;
+          const angle = st.parcelLabelsHorizontal === false ? ((t.angle || 0) * Math.PI) / 200 : 0;
           const { u, w } = centeredText(t.text, at, angle, pSize, colorOf(t.state));
           if (t.state === "cancelled") {
             const half = w / 2 + 0.5 * MM;
@@ -351,24 +424,38 @@
         const plSize = st.pointLabelSize || 7, plGap = (st.pointLabelGap || 0.6) * MM;
         for (const p of obj.points || []) {
           const at = P(p.y, p.x);
-          const color = colorOf(p.state);
-          page.drawCircle({
-            x: at.x, y: at.y, size: r,
-            color: rgb(1, 1, 1),
-            borderColor: color, borderWidth: (st.pointLineWidth || 0.35) * MM,
-          });
+          if (st.pointSymbols)
+            page.drawCircle({
+              x: at.x, y: at.y, size: r,
+              color: rgb(1, 1, 1),
+              borderColor: colorOf(p.state), borderWidth: (st.pointLineWidth || 0.35) * MM,
+            });
+          const color = st.redPointLabels ? colorOf(p.state) : BLACK;
           if (!p.label || !p.cislo) continue;
 
           // číslo bodu na stranu, kde nejsou čáry
           const s = neighbours.get(keyOf(at)) || { x: 0, y: 0 };
           let d = len(s) > 0.2 ? unit(mul(s, -1)) : unit({ x: 1, y: 1 });
-          const c = add(at, mul(d, r + plGap));
+          const c = add(at, mul(d, (st.pointSymbols ? r : 0) + plGap));
           const w = font.widthOfTextAtSize(p.cislo, plSize), h = capH(plSize);
           const x = d.x > 0.35 ? c.x : d.x < -0.35 ? c.x - w : c.x - w / 2;
           const y = d.y > 0.35 ? c.y : d.y < -0.35 ? c.y - h : c.y - h / 2;
           page.drawText(p.cislo, { x, y, size: plSize, font, color });
         }
-        // obj.symbols (značky druhů pozemků, MEZ, …) zatím nekreslí
+        // ---- bodové značky (druhy pozemků, stavební objekty): dosavadní černě, nové červeně
+        for (const sy of obj.symbols || []) {
+          const sign = sy.sign && mapSigns && mapSigns.signs && mapSigns.signs[sy.sign];
+          if (!sign || sign.sketchOnly) continue;
+          const angle = sign.rotate ? ((sy.angle || 0) * Math.PI) / 200 : 0;
+          // nad parcelním číslem (bod 10.4), jinak na souřadnicích prvku
+          const top = sy.aboveText >= 0 ? textTops[sy.aboveText] : null;
+          const at = top ? { x: top.x, y: top.y + (st.signGap != null ? st.signGap : 0.5) * MM } : P(sy.y, sy.x);
+          drawSign(page, ctx.PDFLib, sign, at, top ? 0 : angle, colorOf(sy.state));
+          if (sy.state === "cancelled") {                 // rušená značka se škrtne (bod 17.9)
+            const h = 1.5 * MM;
+            line({ x: at.x - h, y: at.y - h }, { x: at.x + h, y: at.y + h }, RED, lw);
+          }
+        }
       },
     },
   };
@@ -402,6 +489,7 @@
       black: rgb(0, 0, 0),
       grey: rgb(0.6, 0.6, 0.6),
       showEmptyFields: !!opts.showEmptyFields,
+      styles: opts.styles || null,
     };
     return { doc, ctx };
   }
@@ -429,7 +517,7 @@
 
   async function render(layout, opts) {
     const { rgb } = opts.PDFLib;
-    const { doc, ctx } = await createDoc(opts);
+    const { doc, ctx } = await createDoc({ ...opts, styles: opts.styles || layout.styles });
     doc.setTitle(layout.source && layout.source.vfk
       ? "Geometrický plán – " + String(layout.source.vfk).split(/[\\/]/).pop()
       : "Geometrický plán");
@@ -483,5 +571,53 @@
     return { bytes: await doc.save(), report };
   }
 
-  return { render, renderObject, MM, BLEED, wrap };
+  // přehled mapových značek (kontrola knihovny): každá značka černě i červeně
+  async function renderLegend(mapSigns, opts) {
+    const { rgb } = opts.PDFLib;
+    const { doc, ctx } = await createDoc(opts);
+    doc.setTitle("vfk2pdf – mapové značky (vyhl. 357/2013 Sb., bod 10)");
+    const black = rgb(0, 0, 0), red = rgb(1, 0, 0), grey = rgb(0.55, 0.55, 0.55);
+    const font = ctx.fonts.regular, bold = ctx.fonts.bold;
+    const W = 210, Hs = 297, M = 15, row = 11;
+    let page, y;
+    const newPage = () => { page = doc.addPage([W * MM, Hs * MM]); y = M; };
+    const text = (t, x, yy, size, f, c) => page.drawText(String(t), { x: x * MM, y: (Hs - yy) * MM, size, font: f || font, color: c || black });
+    const heading = (t) => { if (y > Hs - M - 3 * row) newPage(); y += 10; text(t, M, y, 11, bold); };
+    const next = () => { y += row; if (y > Hs - M) newPage(); };
+    newPage();
+    text("Mapové značky katastrální mapy – vyhl. 357/2013 Sb., příloha bod 10", M, y, 13, bold); y += 4;
+    text("vlevo dosavadní stav (černě), vpravo nový stav (červeně); rozměry 1 : 1", M, y + 4, 8, font, grey); y += 6;
+
+    const lib = mapSigns || {};
+    heading("10.3 Hranice");
+    for (const [num, b] of Object.entries(lib.boundaries || {})) {
+      next();
+      text(num, M, y, 9, bold); text(b.name, M + 12, y, 9);
+      text(b.lineCode ? "čára " + b.lineCode : "kód čáry chybí", M + 12, y + 3.5, 7, font, b.lineCode ? grey : red);
+      if (!b.lineCode) continue;
+      const st = lineStyleOf(lib, b.lineCode);
+      for (const [x0, c] of [[95, black], [150, red]])
+        strokePolyline(page, ctx.PDFLib, [{ x: x0 * MM, y: (Hs - y + 1) * MM }, { x: (x0 + 45) * MM, y: (Hs - y + 1) * MM }], c, st);
+    }
+
+    const groups = { druh_pozemku: "10.4 Druhy pozemků a způsob jejich využití",
+                     ochrana: "10.5 Ochrana nemovitosti", stavebni_objekt: "10.6 Stavební objekty" };
+    for (const [g, title] of Object.entries(groups)) {
+      const items = Object.entries(lib.signs || {}).filter(([, z]) => z.group === g);
+      if (!items.length) continue;
+      heading(title);
+      for (const [num, z] of items) {
+        next();
+        text(num, M, y, 9, bold); text(z.name, M + 12, y, 9);
+        const note = [z.sketchOnly ? "jen v náčrtu" : "", z.rotate ? "natáčí se" : ""].filter(Boolean).join(", ");
+        if (note) text(note, M + 12, y + 3.5, 7, font, grey);
+        if (!z.prims || !z.prims.length) { text("kresba chybí", 95, y, 8, font, red); continue; }
+        for (const [x0, c] of [[110, black], [165, red]])
+          drawSign(page, ctx.PDFLib, z, { x: x0 * MM, y: (Hs - y + 1.5) * MM }, 0, c, 1);
+      }
+    }
+    return await doc.save();
+  }
+
+  return { render, renderObject, renderLegend, lineStyleOf, drawSign, MM, BLEED, wrap };
 });

@@ -265,6 +265,7 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
             t.angle = o.uhel;
             t.vztaznyBod = o.vztazny_bod;
             t.state = f.state();
+            t.parId = o.par_id;
             out.texts.push_back(t);
         } else if (o.y != 0.0 || o.x != 0.0) {
             out.symbols.push_back({QStringLiteral("OP"), o.opar_type, o.typppd_kod,
@@ -300,12 +301,36 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
     }
 
     // --- obrazy budov se značkou (OB s polohou)
+    // Značka budovy se kreslí nad parcelní číslo parcely, na které budova stojí
+    // (PAR.BUD_ID → OP.PAR_ID); když číslo není, na souřadnice OB.
+    auto parcelTextOf = [&](long long budId, DrawState state) -> int {
+        if (!budId)
+            return -1;
+        QSet<long long> parIds;
+        for (const auto *v : {&data.vymera.par, &data.vymera.par_g})
+            for (const VfkPar &p : *v)
+                if (p.bud_id == budId)
+                    parIds.insert(p.id);
+        int best = -1;
+        for (int i = 0; i < int(out.texts.size()); ++i) {
+            const DrawText &t = out.texts[i];
+            if (!t.parId || !parIds.contains(t.parId))
+                continue;
+            if (t.state == state)
+                return i;                                    // číslo ve stejném stavu jako budova
+            if (best < 0 && t.state != DrawState::Cancelled)
+                best = i;
+        }
+        return best;
+    };
     for (const VfkOb &b : g.ob) {
         const Flags f = obFlags.value(b.id);
         if (!useRow(b, f) || (b.y == 0.0 && b.x == 0.0))
             continue;
-        out.symbols.push_back({QStringLiteral("OB"), b.obrbud_type, b.typppd_kod,
-                               b.y, b.x, b.uhel, f.state()});
+        DrawSymbol sym{QStringLiteral("OB"), b.obrbud_type, b.typppd_kod,
+                       b.y, b.x, b.uhel, f.state()};
+        sym.textIndex = parcelTextOf(b.bud_id, sym.state);
+        out.symbols.push_back(sym);
     }
 
     // --- rozsah

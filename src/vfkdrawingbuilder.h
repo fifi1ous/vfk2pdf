@@ -59,6 +59,7 @@ struct DrawText
     double    angle = 0.0;           // grady, proti směru hodinových ručiček
     short     vztaznyBod = 0;
     DrawState state = DrawState::Existing;
+    long long parId = 0;             // OP.PAR_ID (0 u textů DPM)
 };
 
 // mapová značka (zatím se jen předává do layout.json, editor ji nekreslí)
@@ -70,6 +71,8 @@ struct DrawSymbol
     double    y = 0.0, x = 0.0;
     double    angle = 0.0;
     DrawState state = DrawState::Existing;
+    int       textIndex = -1;        // >= 0: značka patří k parcelnímu číslu texts[textIndex]
+                                     // a kreslí se nad ním (budova nad číslem stavební parcely)
 };
 
 struct DrawingData

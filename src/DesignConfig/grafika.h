@@ -53,13 +53,19 @@ struct Grafika
     double cancelTickGap    = 0.8;     // vzdálenost mezi oběma čárkami (podél čáry)
 
     // --- body (bod 17.8 c)): značka 1.05, černě dosavadní, červeně nové ---
+    bool   pointSymbols   = false;     // false = na lomových bodech se kroužky nekreslí
     double pointDiameter  = 1.0;       // průměr kroužku
     double pointLineWidth = 0.35;      // specifikace 4
 
     // --- popis ---
+    // čísla bodů a délky vždy černě (true = nové červeně)
+    bool   redPointLabels = false;
+    bool   redLengths     = false;
     double pointLabelSize  = 7.0;      // čísla bodů ze seznamu souřadnic (bod 17.11)
     double pointLabelGap   = 0.6;      // odstup čísla od značky bodu
-    double parcelLabelSize = 10.0;     // parcelní čísla, výška číslic ≈ 2,5 mm (bod 17.8 e))
+    bool   parcelLabelsHorizontal = true;   // parcelní čísla vždy vodorovně (úhel z VFK se nepoužije)
+    double parcelLabelSize = 10.0;
+    double signGap         = 0.5;     // mezera mezi parcelním číslem a značkou nad ním (bod 10.4)     // parcelní čísla, výška číslic ≈ 2,5 mm (bod 17.8 e))
     double lengthSize      = 7.0;      // délky na nových hranicích (bod 17.11)
     double lengthOffset    = 0.5;      // odstup délky od čáry
     // délky nelze z VFK zjistit jako měřené – jsou vypočtené ze souřadnic.

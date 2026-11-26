@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "DesignConfig/grafika.h"
+#include "DesignConfig/mapoveznacky.h"
 #include "DesignConfig/popispole.h"
 #include "DesignConfig/seznamsouradnic.h"
 #include "vfkdrawingbuilder.h"
@@ -171,8 +172,15 @@ QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, dou
         });
 
     QJsonArray symbols;
+    // značka z knihovny (DesignConfig/mapoveznacky.h) podle typu prvku
+    auto signOf = [](const DrawSymbol &s) -> QString {
+        if (s.source == QLatin1String("OB") && s.kind == QLatin1String("OB"))
+            return QStringLiteral("4.02");          // budova
+        return QString();                           // ostatní značky zatím nekreslíme
+    };
     for (const DrawSymbol &s : dd.symbols)
         symbols.append(QJsonObject{
+            {"sign", signOf(s)}, {"aboveText", s.textIndex},
             {"src", s.source}, {"kind", s.kind}, {"typppd", double(s.typppd)},
             {"y", s.y}, {"x", s.x}, {"angle", s.angle}, {"state", toString(s.state)},
         });
@@ -189,15 +197,56 @@ QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, dou
              {"lineWidth", d.lineWidth},
              {"black", colorToJson(d.black)}, {"red", colorToJson(d.red)},
              {"cancelTickLength", d.cancelTickLength}, {"cancelTickGap", d.cancelTickGap},
+             {"pointSymbols", d.pointSymbols},
+             {"redPointLabels", d.redPointLabels}, {"redLengths", d.redLengths},
              {"pointDiameter", d.pointDiameter}, {"pointLineWidth", d.pointLineWidth},
              {"pointLabelSize", d.pointLabelSize}, {"pointLabelGap", d.pointLabelGap},
              {"parcelLabelSize", d.parcelLabelSize},
+             {"parcelLabelsHorizontal", d.parcelLabelsHorizontal},
+             {"signGap", d.signGap},
              {"lengthSize", d.lengthSize}, {"lengthOffset", d.lengthOffset},
              {"lengthsInParentheses", d.lengthsInParentheses},
              {"minLengthSegment", d.minLengthSegment},
          }},
         {"lines", lines}, {"points", points}, {"texts", texts}, {"symbols", symbols},
     };
+}
+
+// knihovna mapových značek (bod 10) → styles.mapSigns
+QJsonObject mapSignsToJson(const MapoveZnacky &m)
+{
+    QJsonObject widths;
+    for (const MapLineWidth &w : m.widths)
+        widths[QString::number(w.spec)] = w.width;
+
+    QJsonObject lineTypes;
+    for (const MapLineType &t : m.lineTypes) {
+        QJsonArray dash;
+        for (double d : t.dash) dash.append(d);
+        lineTypes[t.druh] = QJsonObject{{"name", t.nazev}, {"dash", dash}};
+    }
+
+    QJsonObject boundaries;
+    for (const MapBoundary &b : m.hranice)
+        boundaries[b.cislo] = QJsonObject{{"name", b.nazev}, {"lineCode", b.kodCary}, {"note", b.poznamka}};
+
+    QJsonObject signs;
+    for (const MapSign &z : m.znacky) {
+        QJsonArray prims;
+        for (const SignPrim &p : z.prims) {
+            static const char *kinds[] = {"polyline", "polygon", "circle", "arc", "dot"};
+            QJsonArray pts;
+            for (double v : p.pts) pts.append(v);
+            prims.append(QJsonObject{{"kind", kinds[p.kind]}, {"pts", pts},
+                                     {"width", p.width}, {"fill", p.fill}});
+        }
+        signs[z.cislo] = QJsonObject{
+            {"name", z.nazev}, {"group", z.skupina}, {"note", z.poznamka},
+            {"sketchOnly", z.jenNacrt}, {"rotate", z.natocit}, {"prims", prims},
+        };
+    }
+
+    return {{"widths", widths}, {"lineTypes", lineTypes}, {"boundaries", boundaries}, {"signs", signs}};
 }
 
 // id -> {x, y} objektů v předchozím layout.json
@@ -327,6 +376,7 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
          }},
         {"styles", QJsonObject{
              {"lines", QJsonObject{{"thin", pp.thinLine}, {"medium", pp.mediumLine}}},
+             {"mapSigns", mapSignsToJson(MapoveZnacky{})},
          }},
         {"objects", objects},
     };
