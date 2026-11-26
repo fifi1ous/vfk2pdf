@@ -16,6 +16,13 @@ struct SeznamSouradnicData
     std::vector<QMap<QString, QString>> rows;   // klíče: cislo, y, x, kk, y_mer, x_mer, poznamka
 };
 
+struct VymeryData
+{
+    bool zuv = false;                           // způsob určení výměr is 2 → true otherwise false
+    bool difference = false;                    // if zuv is 2 and difference is 1 than true othewise false
+    std::vector<QMap<QString, QString>> rows;   // klíče: cislo, y, x, kk, y_mer, x_mer, poznamka
+};
+
 class VfkTableBuilder
 {
 public:
@@ -36,6 +43,9 @@ public:
     static SeznamSouradnicData seznamSouradnic(const VfkData &data,
                                                const QHash<QString, QString> &poznamky = {},
                                                QChar decimalSeparator = QLatin1Char(','));
+
+    static VymeryData vykazVymer(const VfkData &data);
+
 };
 
 #endif // VFKTABLEBUILDER_H

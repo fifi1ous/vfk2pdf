@@ -196,7 +196,7 @@ struct Vymery
     std::vector<VymeryCell> cells = {
         // dosavadní stav
         { QStringLiteral("dos_parcela"),    0.0,   12.2, HAlign::Right },
-        { QStringLiteral("dos_odkaz"),      12.2,  8.5,  HAlign::Left },    // odkaz na poznámku, např. "*1)"
+        { QStringLiteral("dos_odkaz"),      12.2,  8.5,  HAlign::Left },    // odkaz na poznámku, např. "*1)" (rozdíl součtů → v součtovém řádku)
         { QStringLiteral("dos_vymera_ha"),  12.2,  8.5,  HAlign::Right },
         { QStringLiteral("dos_vymera_m2h"), 20.7,  6.1,  HAlign::Right },
         { QStringLiteral("dos_vymera_m2"),  26.8,  6.1,  HAlign::Right },
@@ -224,6 +224,8 @@ struct Vymery
 
     // --- součtový řádek ---
     // Používá stejné buňky (dos_vymera_*, nov_vymera_*); ostatní zůstanou prázdné.
+    // Liší-li se součty zaokrouhlením (ZUV 2: max. 2 m²), dostane součtový řádek
+    // dos_odkaz = "*1)" a pod tabulku se přidá poznámka.
     bool showSum = true;
 
     // --- poznámky pod tabulkou ("*1) Rozdíl +1 m2 vzniklý zaokrouhlením …") ---
@@ -232,6 +234,19 @@ struct Vymery
     PopisPoleText note = {
         0.0, 0.0, 179.7, 0.0, QString(), 10, false, HAlign::Left, VAlign::Top
     };
+    QString notesTitle = QStringLiteral("Poznámky:");   // nad poznámkami; prázdné = bez nadpisu
+
+    // Šablony poznámky k rozdílu součtů (doplní VfkTableBuilder přes QString::arg):
+    //   %1 = odkaz ("*1)"), %2 = rozdíl se znaménkem ("+1", "−9"), %3 = čísla dosavadních parcel
+    // ZUV 2 – rozdíl jen ze zaokrouhlení, nejvýše 2 m²
+    QString noteZaokrouhleni = QStringLiteral(
+        "%1 Rozdíl %2 m2 vzniklý zaokrouhlením výměr (bod 14.6 přílohy katastrální vyhlášky) "
+        "u dosavadní parcely č. %3");
+    // ZUV 0 – rozdíl v mezní odchylce
+    QString noteMezniOdchylka = QStringLiteral(
+        "%1 Rozdíl %2 m2 mezi součtem výměr dílů dosavadních parcel vstupujících do nového stavu "
+        "a součtem výměr parcel nového stavu je menší než hodnota mezní odchylky podle bodu 14.10 "
+        "přílohy katastrální vyhlášky.");
 };
 
 #endif // VYMERY_H
