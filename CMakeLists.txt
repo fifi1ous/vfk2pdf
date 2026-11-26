@@ -17,6 +17,7 @@ add_library(vfk_core STATIC
     src/structures.h
     src/DesignConfig/popispole.h
     src/DesignConfig/seznamsouradnic.h
+    src/DesignConfig/vymery.h
 
     # maps
     src/vfk_maps.h
