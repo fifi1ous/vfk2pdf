@@ -1,8 +1,10 @@
 // layout2pdf.js – draws layout.json (written by LayoutExporter) into a PDF.
 //
 // Used by editor/layout2pdf.html (browser) and editor/layout2pdf-cli.js (node).
+// The plan has one or more pages (layout.pages: A1–A4, portrait / landscape),
+// every object says on which one it is (obj.page, index from 0).
 // Every layout object is drawn once on its own scratch page, embedded as a
-// Form XObject and placed on the sheet – the same object can later be moved
+// Form XObject and placed on its sheet – the same object can later be moved
 // (editor) or reused without redrawing it.
 //
 // Units: layout.json is in mm (origin top left, y down); PDF is in pt (y up).
@@ -475,6 +477,35 @@
     throw new Error("Unsupported font data");
   }
 
+  // ------------------------------------------------------------------ stránky
+
+  // ISO 216 na výšku: šířka × výška v mm
+  const PAPER = { A1: [594, 841], A2: [420, 594], A3: [297, 420], A4: [210, 297] };
+
+  // { format, orientation, width, height } pro formát A1–A4 a orientaci
+  function paper(format, orientation) {
+    const f = PAPER[format] ? format : "A4";
+    const [w, h] = PAPER[f];
+    const landscape = orientation === "landscape";
+    return { format: f, orientation: landscape ? "landscape" : "portrait",
+             width: landscape ? h : w, height: landscape ? w : h };
+  }
+
+  // stránky layoutu; starší soubor s jedním "sheet" = jedna stránka
+  function pagesOf(layout) {
+    if (Array.isArray(layout.pages) && layout.pages.length)
+      return layout.pages.map((p) => (p.width > 0 && p.height > 0 ? p : paper(p.format, p.orientation)));
+    const s = layout.sheet || { format: "A4", width: 210, height: 297 };
+    return [{ format: s.format || "A4", orientation: s.width > s.height ? "landscape" : "portrait",
+              width: s.width, height: s.height }];
+  }
+
+  // index stránky objektu, oříznutý na počet stránek
+  function pageOf(obj, pages) {
+    const i = Math.floor(Number(obj.page) || 0);
+    return Math.min(Math.max(i, 0), pages.length - 1);
+  }
+
   async function createDoc(opts) {
     const { PDFLib, fontkit } = opts;
     const { PDFDocument, rgb } = PDFLib;
@@ -524,11 +555,14 @@
     doc.setCreator("vfk2pdf");
     doc.setProducer("vfk2pdf layout2pdf.js (pdf-lib)");
 
-    const sheet = layout.sheet || { width: 210, height: 297 };
-    const sheetPage = doc.addPage([sheet.width * MM, sheet.height * MM]);
+    // stránky plánu (A1–A4, na výšku / na šířku); objekty mají index své stránky
+    const pages = pagesOf(layout);
+    const sheetPages = pages.map((p) => doc.addPage([p.width * MM, p.height * MM]));
     const report = [];
 
     for (const obj of layout.objects || []) {
+      const pageIndex = pageOf(obj, pages);
+      const sheet = pages[pageIndex], sheetPage = sheetPages[pageIndex];
       // 1. draw the object on its own scratch page (the future XObject)
       const r = drawObjectPage(doc, ctx, obj);
       if (!r) {
@@ -553,7 +587,7 @@
           borderColor: rgb(0.9, 0.1, 0.1), borderWidth: 0.5, borderDashArray: [3, 2],
         });
 
-      report.push({ id: obj.id, type: obj.type, x: obj.x, y: obj.y, width: w, height: +h.toFixed(2),
+      report.push({ id: obj.id, type: obj.type, page: pageIndex + 1, x: obj.x, y: obj.y, width: w, height: +h.toFixed(2),
         rows: obj.rows ? obj.rows.length : undefined, locked: !!obj.locked });
     }
 
@@ -619,5 +653,5 @@
     return await doc.save();
   }
 
-  return { render, renderObject, renderLegend, lineStyleOf, drawSign, MM, BLEED, wrap };
+  return { render, renderObject, renderLegend, lineStyleOf, drawSign, paper, pagesOf, pageOf, PAPER, MM, BLEED, wrap };
 });

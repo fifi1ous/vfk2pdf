@@ -13,21 +13,30 @@
 //
 // layout.json
 //   version, source { vfk, exported }
-//   sheet   { format, width, height }                      – mm
-//   styles  { lines { thin, medium } }                     – mm
-//   objects [ FixedBlock | TableBlock ]
+//   pages   [ { format, orientation, width, height } ]     – mm, A1–A4 na výšku / na šířku
+//   styles  { lines { thin, medium }, mapSigns }           – mm
+//   objects [ FixedBlock | TableBlock | Drawing ]          – každý s "page" (index do pages)
 //
-// Všechny pozice jsou v mm, počátek = levý horní roh listu, osa y dolů.
+// Všechny pozice jsou v mm, počátek = levý horní roh své stránky, osa y dolů.
 // Každý objekt má stálé "id"; když cílový soubor už existuje, převezmou
-// se z něj pozice (x, y) nezamčených objektů, takže opakovaný export
-// zachová, co uživatel v editoru přesunul.
-// list plánu, mm
+// se z něj stránky (formát, orientace) a u nezamčených objektů pozice
+// (x, y, page), takže opakovaný export zachová, co uživatel v editoru
+// nastavil. Zamčené objekty s "anchor" (popisové pole) se umístí ke
+// svému rohu stránky podle jejího formátu.
+//
+// Starší soubory s jedním "sheet" místo "pages" se načtou jako jedna stránka.
+// stránka (list) plánu, mm
 struct LayoutSheet
 {
-    QString format = QStringLiteral("A4");
+    QString format      = QStringLiteral("A4");
+    QString orientation = QStringLiteral("portrait");   // "portrait" | "landscape"
     double  width  = 210.0;
     double  height = 297.0;
     double  margin = 15.0;
+
+    // list formátu A0–A6 (ISO 216) v dané orientaci; neznámý formát → A4
+    static LayoutSheet paper(const QString &format,
+                             const QString &orientation = QStringLiteral("portrait"));
 };
 
 class LayoutExporter
@@ -39,6 +48,7 @@ public:
     // hodnoty odvozené z VFK (cislo_planu, vyhotovitel, ...)
     using FieldValues = QHash<QString, QString>;
 
+    // sheet = první stránka, když předchozí layout žádné stránky nemá
     static QJsonObject build(const VfkData &data,
                              const FieldValues &values = {},
                              const QJsonObject &previous = {},

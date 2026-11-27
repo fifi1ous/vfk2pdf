@@ -7,13 +7,23 @@ Every object of the layout (`popis_pole`, `seznam_souradnic`, …) is drawn once
 page, embedded as a **Form XObject** and placed on the sheet. Optionally the `layout.json`
 is attached to the PDF, so the plan can be edited again later.
 
-## Moving objects
+## Pages and moving objects
 
-In the *Layout* tab drag an object (or type x / y, or use the arrow keys; Shift = 1 mm).
-Objects with `locked: true` (popisové pole) can't be moved. A red frame = the object overlaps
-another one or leaves the sheet. *Save layout.json* writes the positions back – in Chrome/Edge
-straight into the opened file, otherwise as a download that replaces the original. The C++
-export keeps these positions when it writes the same layout.json again.
+The plan can have several pages, each A4, A3, A2 or A1, portrait or landscape (`pages` in
+layout.json, every object has `page` = index from 0). In the *Layout* tab:
+
+- **+ Add page** below the last page (same format as the last one), **Delete page** in the page
+  header (its objects move to the previous page), format / orientation in the page header.
+- Drag an object – also onto another page – or choose its page and type x / y in the table
+  (mm from the top left corner of the page); arrow keys move the selected object (Shift = 1 mm).
+- Objects with `locked: true` (popisové pole) can't be moved; with `anchor` they stay in their
+  corner of the page when its format changes (popisové pole: bottom right, 15 mm margin).
+- A red frame = the object overlaps another one on the same page or leaves its page.
+
+*Save layout.json* writes it back – in Chrome/Edge straight into the opened file, otherwise as a
+download that replaces the original. The C++ export keeps the pages and the positions / pages
+of the unlocked objects when it writes the same layout.json again. Older files with one
+`sheet` instead of `pages` still load (as one page).
 
 ## Test run
 

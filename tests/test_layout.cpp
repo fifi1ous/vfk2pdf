@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTextStream>
+#include <cmath>
 #include <cstdio>
 
 #include "layoutexporter.h"
@@ -79,8 +80,14 @@ int main(int argc, char *argv[])
 
     const QJsonArray objects = root.value(QStringLiteral("objects")).toArray();
     check(root.value(QStringLiteral("version")).toInt() == 1, QStringLiteral("version = 1"));
-    check(root.value(QStringLiteral("sheet")).toObject().value(QStringLiteral("width")).toDouble() == 210.0,
-          QStringLiteral("sheet A4"));
+    const QJsonArray pages = root.value(QStringLiteral("pages")).toArray();
+    check(pages.size() == 1 && pages.first().toObject().value(QStringLiteral("format")).toString() == QLatin1String("A4")
+              && pages.first().toObject().value(QStringLiteral("width")).toDouble() == 210.0,
+          QStringLiteral("one page A4 portrait"));
+    bool allOnPage0 = true;
+    for (const QJsonValue &v : objects)
+        allOnPage0 &= v.toObject().value(QStringLiteral("page")).toInt(-1) == 0;
+    check(allOnPage0, QStringLiteral("every object on page 0"));
     check(objects.size() == 3, QStringLiteral("3 objects (popis_pole, seznam_souradnic, graficke_znazorneni)"));
 
     const QJsonObject pp = objectById(objects, QStringLiteral("popis_pole"));
@@ -155,6 +162,57 @@ int main(int argc, char *argv[])
           QStringLiteral("re-export keeps position of seznam_souradnic"));
     check(pp2.value(QStringLiteral("x")).toDouble() == pp.value(QStringLiteral("x")).toDouble(),
           QStringLiteral("re-export ignores position of locked popis_pole"));
+
+    // ---- více stránek: A3 na šířku + A4, seznam na druhé stránce
+    {
+        QJsonObject multi = moved;
+        multi[QStringLiteral("pages")] = QJsonArray{
+            QJsonObject{{"format", "A3"}, {"orientation", "landscape"}},
+            QJsonObject{{"format", "A4"}, {"orientation", "portrait"}},
+        };
+        QJsonArray objs;
+        for (const QJsonValue &v : movedObjects) {
+            QJsonObject o = v.toObject();
+            if (o.value(QStringLiteral("id")).toString() == QLatin1String("seznam_souradnic"))
+                o[QStringLiteral("page")] = 1;
+            if (o.value(QStringLiteral("id")).toString() == QLatin1String("popis_pole"))
+                o[QStringLiteral("page")] = 1;          // zamčený – export ho vrátí na první stránku
+            objs.append(o);
+        }
+        multi[QStringLiteral("objects")] = objs;
+        const QJsonObject m = LayoutExporter::build(ProcessVFK::getData(), values, multi);
+        const QJsonArray mp = m.value(QStringLiteral("pages")).toArray();
+        const QJsonArray mo = m.value(QStringLiteral("objects")).toArray();
+        check(mp.size() == 2
+                  && mp.at(0).toObject().value(QStringLiteral("width")).toDouble() == 420.0
+                  && mp.at(0).toObject().value(QStringLiteral("height")).toDouble() == 297.0
+                  && mp.at(1).toObject().value(QStringLiteral("format")).toString() == QLatin1String("A4"),
+              QStringLiteral("re-export keeps pages (A3 landscape, A4)"));
+        check(objectById(mo, QStringLiteral("seznam_souradnic")).value(QStringLiteral("page")).toInt() == 1,
+              QStringLiteral("re-export keeps seznam_souradnic on page 2"));
+        const QJsonObject ppm = objectById(mo, QStringLiteral("popis_pole"));
+        check(ppm.value(QStringLiteral("page")).toInt() == 0
+                  && std::abs(ppm.value(QStringLiteral("x")).toDouble() + ppm.value(QStringLiteral("width")).toDouble() - (420.0 - 15.0)) < 0.01
+                  && std::abs(ppm.value(QStringLiteral("y")).toDouble() + ppm.value(QStringLiteral("height")).toDouble() - (297.0 - 15.0)) < 0.01,
+              QStringLiteral("locked popis_pole in the bottom right corner of A3 landscape"));
+
+        // starý layout s "sheet" a stránka objektu mimo rozsah
+        QJsonObject old = moved;
+        old.remove(QStringLiteral("pages"));
+        old[QStringLiteral("sheet")] = QJsonObject{{"format", "A4"}, {"width", 210.0}, {"height", 297.0}};
+        QJsonArray objs2;
+        for (const QJsonValue &v : movedObjects) {
+            QJsonObject o = v.toObject();
+            o[QStringLiteral("page")] = 5;
+            objs2.append(o);
+        }
+        old[QStringLiteral("objects")] = objs2;
+        const QJsonObject o2 = LayoutExporter::build(ProcessVFK::getData(), values, old);
+        check(o2.value(QStringLiteral("pages")).toArray().size() == 1
+                  && objectById(o2.value(QStringLiteral("objects")).toArray(), QStringLiteral("seznam_souradnic"))
+                             .value(QStringLiteral("page")).toInt() == 0,
+              QStringLiteral("old 'sheet' layout -> 1 page, page index clamped"));
+    }
 
     out << (failures == 0 ? "\nAll checks passed.\n" : QStringLiteral("\n%1 check(s) failed.\n").arg(failures));
     out << "Open " << jsonPath << " in editor/layout2pdf.html to create the PDF.\n";

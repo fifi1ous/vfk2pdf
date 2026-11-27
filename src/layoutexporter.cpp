@@ -249,20 +249,85 @@ QJsonObject mapSignsToJson(const MapoveZnacky &m)
     return {{"widths", widths}, {"lineTypes", lineTypes}, {"boundaries", boundaries}, {"signs", signs}};
 }
 
-// id -> {x, y} objektů v předchozím layout.json
-QHash<QString, QPair<double, double>> previousPositions(const QJsonObject &previous)
+// stav objektu v předchozím layout.json
+struct PrevState
 {
-    QHash<QString, QPair<double, double>> out;
+    double x = 0.0, y = 0.0;
+    int    page = 0;
+};
+
+// id -> {x, y, page} objektů v předchozím layout.json
+QHash<QString, PrevState> previousPositions(const QJsonObject &previous)
+{
+    QHash<QString, PrevState> out;
     for (const QJsonValue &v : previous.value(QStringLiteral("objects")).toArray()) {
         const QJsonObject o = v.toObject();
         if (o.contains(QStringLiteral("id")) && o.contains(QStringLiteral("x")) && o.contains(QStringLiteral("y")))
             out.insert(o.value(QStringLiteral("id")).toString(),
-                       {o.value(QStringLiteral("x")).toDouble(), o.value(QStringLiteral("y")).toDouble()});
+                       {o.value(QStringLiteral("x")).toDouble(), o.value(QStringLiteral("y")).toDouble(),
+                        std::max(0, o.value(QStringLiteral("page")).toInt(0))});
     }
     return out;
 }
 
+LayoutSheet sheetFromJson(const QJsonObject &o, double margin)
+{
+    LayoutSheet s = LayoutSheet::paper(o.value(QStringLiteral("format")).toString(QStringLiteral("A4")),
+                                       o.value(QStringLiteral("orientation")).toString());
+    // vlastní rozměry (i starý "sheet" bez orientace) mají přednost
+    if (o.value(QStringLiteral("width")).toDouble() > 0 && o.value(QStringLiteral("height")).toDouble() > 0) {
+        s.width  = o.value(QStringLiteral("width")).toDouble();
+        s.height = o.value(QStringLiteral("height")).toDouble();
+        s.orientation = s.width > s.height ? QStringLiteral("landscape") : QStringLiteral("portrait");
+    }
+    s.margin = margin;
+    return s;
+}
+
+// stránky z předchozího layout.json ("pages", starší "sheet"), jinak jedna stránka `fallback`
+std::vector<LayoutSheet> previousPages(const QJsonObject &previous, const LayoutSheet &fallback)
+{
+    std::vector<LayoutSheet> pages;
+    for (const QJsonValue &v : previous.value(QStringLiteral("pages")).toArray())
+        pages.push_back(sheetFromJson(v.toObject(), fallback.margin));
+    if (pages.empty() && previous.value(QStringLiteral("sheet")).isObject())
+        pages.push_back(sheetFromJson(previous.value(QStringLiteral("sheet")).toObject(), fallback.margin));
+    if (pages.empty())
+        pages.push_back(fallback);
+    return pages;
+}
+
+QJsonObject sheetToJson(const LayoutSheet &s)
+{
+    return {
+        {"format", s.format}, {"orientation", s.orientation},
+        {"width", s.width}, {"height", s.height},
+    };
+}
+
 } // namespace
+
+LayoutSheet LayoutSheet::paper(const QString &format, const QString &orientation)
+{
+    // ISO 216, na výšku (šířka × výška)
+    static const QHash<QString, QPair<double, double>> sizes = {
+        {QStringLiteral("A0"), {841.0, 1189.0}}, {QStringLiteral("A1"), {594.0, 841.0}},
+        {QStringLiteral("A2"), {420.0, 594.0}},  {QStringLiteral("A3"), {297.0, 420.0}},
+        {QStringLiteral("A4"), {210.0, 297.0}},  {QStringLiteral("A5"), {148.0, 210.0}},
+        {QStringLiteral("A6"), {105.0, 148.0}},
+    };
+    const QString f = format.trimmed().toUpper();
+    const auto wh = sizes.value(f, sizes.value(QStringLiteral("A4")));
+
+    LayoutSheet s;
+    s.format = sizes.contains(f) ? f : QStringLiteral("A4");
+    s.orientation = orientation == QLatin1String("landscape") ? QStringLiteral("landscape")
+                                                              : QStringLiteral("portrait");
+    const bool landscape = s.orientation == QLatin1String("landscape");
+    s.width  = landscape ? wh.second : wh.first;
+    s.height = landscape ? wh.first  : wh.second;
+    return s;
+}
 
 LayoutExporter::FieldValues LayoutExporter::valuesFromVfk(const VfkData &data)
 {
@@ -294,33 +359,54 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         fieldValues[it.key()] = it.value();
 
     const auto prev = previousPositions(previous);
+    const std::vector<LayoutSheet> pages = previousPages(previous, sheet);
+    const int lastPage = int(pages.size()) - 1;
+
+    // pozice objektu: nezamčený z předchozího layoutu (stránka oříznutá na počet
+    // stránek), jinak výchozí na první stránce
     auto place = [&](const QString &id, bool locked, double defX, double defY) {
-        if (!locked && prev.contains(id))
-            return prev.value(id);
-        return qMakePair(defX, defY);
+        if (!locked && prev.contains(id)) {
+            PrevState p = prev.value(id);
+            p.page = std::min(p.page, lastPage);
+            return p;
+        }
+        return PrevState{defX, defY, 0};
     };
+    // první stránka – výchozí umístění objektů se počítá na ní
+    const LayoutSheet &sheet0 = pages.front();
 
     QJsonArray objects;
 
-    // popisové pole – dole na listu, na střed
+    // popisové pole – v pravém dolním rohu první stránky (na A4 na výšku = dole na střed);
+    // "anchor" říká editoru, ať ho při změně formátu stránky přesune do rohu
     const Popispole pp;
     {
         const bool unset = pp.defaultX == 0.0 && pp.defaultY == 0.0;
-        const double dx = unset ? (sheet.width - pp.width) / 2.0 : pp.defaultX;
-        const double dy = unset ? sheet.height - sheet.margin - pp.height : pp.defaultY;
-        const auto [x, y] = place(pp.id, pp.locked, dx, dy);
-        objects.append(fixedBlock(pp, fieldValues, x, y));
+        const double dx = unset ? sheet0.width - sheet0.margin - pp.width : pp.defaultX;
+        const double dy = unset ? sheet0.height - sheet0.margin - pp.height : pp.defaultY;
+        const PrevState pos = place(pp.id, pp.locked, dx, dy);
+        QJsonObject o = fixedBlock(pp, fieldValues, pos.x, pos.y);
+        o[QStringLiteral("page")] = pos.page;
+        if (unset)
+            o[QStringLiteral("anchor")] = QJsonObject{
+                {"h", "right"}, {"v", "bottom"}, {"marginX", sheet0.margin}, {"marginY", sheet0.margin},
+            };
+        objects.append(o);
     }
 
     // seznam souřadnic – vlevo nahoře, varianta podle dat
     const SeznamSouradnicData table = VfkTableBuilder::seznamSouradnic(data);
-    double tableBottom = sheet.margin;   // spodní hrana seznamu (odhad, poznámku zalamuje editor)
+    double tableBottom = sheet0.margin;
+    int tablePage = 0;   // spodní hrana seznamu (odhad, poznámku zalamuje editor)
     if (table.mereni) {
         const SeznamSouradnicMereni d;
-        const double dx = (sheet.width - pp.width) / 2.0;
-        const auto [x, y] = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
-                                  d.defaultY != 0.0 ? d.defaultY : sheet.margin);
-        QJsonObject o = tableBlock(d, table, x, y);
+        const double dx = sheet0.width - sheet0.margin - pp.width;
+        const PrevState pos = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
+                                    d.defaultY != 0.0 ? d.defaultY : sheet0.margin);
+        const double y = pos.y;
+        QJsonObject o = tableBlock(d, table, pos.x, pos.y);
+        o[QStringLiteral("page")] = pos.page;
+        tablePage = pos.page;
         if (d.showNote) {
             QJsonObject note = textToJson(d.note);
             note[QStringLiteral("gap")] = d.noteGap;
@@ -331,13 +417,19 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         objects.append(o);
     } else {
         const SeznamSouradnic d;
-        const double dx = (sheet.width - pp.width) / 2.0;
-        const auto [x, y] = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
-                                  d.defaultY != 0.0 ? d.defaultY : sheet.margin);
-        const QJsonObject o = tableBlock(d, table, x, y);
+        const double dx = sheet0.width - sheet0.margin - pp.width;
+        const PrevState pos = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
+                                    d.defaultY != 0.0 ? d.defaultY : sheet0.margin);
+        const double y = pos.y;
+        QJsonObject o = tableBlock(d, table, pos.x, pos.y);
+        o[QStringLiteral("page")] = pos.page;
+        tablePage = pos.page;
         tableBottom = y + o.value(QStringLiteral("height")).toDouble();
         objects.append(o);
     }
+
+    if (tablePage != 0)                 // seznam je na jiné stránce → celá první stránka nad popisovým polem
+        tableBottom = sheet0.margin;
 
     // grafické znázornění – volné místo mezi seznamem souřadnic a popisovým polem
     const DrawingData drawing = VfkDrawingBuilder::build(data);
@@ -347,7 +439,7 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         const Grafika g;
         const double ppTop = objects.first().toObject().value(QStringLiteral("y")).toDouble();
         const double areaTop = tableBottom + g.gap;
-        const double areaW = g.maxWidth  > 0.0 ? g.maxWidth  : sheet.width - 2.0 * sheet.margin;
+        const double areaW = g.maxWidth  > 0.0 ? g.maxWidth  : sheet0.width - 2.0 * sheet0.margin;
         const double areaH = g.maxHeight > 0.0 ? g.maxHeight
                                                : std::max(g.minHeight, ppTop - g.gap - areaTop);
         const int scale = g.fixedScale > 0 ? g.fixedScale : chooseScale(g.scales, drawing.maxY - drawing.minY, drawing.maxX - drawing.minX,
@@ -357,13 +449,18 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         const double w = o.value(QStringLiteral("width")).toDouble();
         const double h = o.value(QStringLiteral("height")).toDouble();
         // na střed volné plochy
-        const double dx = g.defaultX != 0.0 ? g.defaultX : (sheet.width - w) / 2.0;
+        const double dx = g.defaultX != 0.0 ? g.defaultX : (sheet0.width - w) / 2.0;
         const double dy = g.defaultY != 0.0 ? g.defaultY : areaTop + std::max(0.0, (areaH - h) / 2.0);
-        const auto [x, y] = place(g.id, g.locked, dx, dy);
-        o[QStringLiteral("x")] = round2(x);
-        o[QStringLiteral("y")] = round2(y);
+        const PrevState pos = place(g.id, g.locked, dx, dy);
+        o[QStringLiteral("x")] = round2(pos.x);
+        o[QStringLiteral("y")] = round2(pos.y);
+        o[QStringLiteral("page")] = pos.page;
         objects.append(o);
     }
+
+    QJsonArray pagesJson;
+    for (const LayoutSheet &p : pages)
+        pagesJson.append(sheetToJson(p));
 
     return {
         {"version", 1},
@@ -371,9 +468,7 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
              {"vfk", sourcePath},
              {"exported", QDateTime::currentDateTime().toString(Qt::ISODate)},
          }},
-        {"sheet", QJsonObject{
-             {"format", sheet.format}, {"width", sheet.width}, {"height", sheet.height},
-         }},
+        {"pages", pagesJson},
         {"styles", QJsonObject{
              {"lines", QJsonObject{{"thin", pp.thinLine}, {"medium", pp.mediumLine}}},
              {"mapSigns", mapSignsToJson(MapoveZnacky{})},
