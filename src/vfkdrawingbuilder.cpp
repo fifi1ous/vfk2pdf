@@ -84,6 +84,34 @@ struct RawVertex
 
 } // namespace
 
+QStringList VfkDrawingBuilder::mistakes(const VfkData &data)
+{
+    QStringList out;
+    if (vykazParcely(data).isEmpty())
+        return out;                       // prázdný výkaz → nic se nekontroluje
+    QStringList seen;
+    for (const QString &cislo : build(data).hiddenTexts) {
+        if (seen.contains(cislo))
+            continue;
+        seen << cislo;
+        out << QStringLiteral("%1 je v kresbě .vfk, ale není ve výkazu dosavadního a nového stavu KN")
+                   .arg(cislo);
+    }
+    return out;
+}
+
+QHash<long long, VykazParcel> VfkDrawingBuilder::vykazParcely(const VfkData &data)
+{
+    QHash<long long, VykazParcel> out;
+    for (const VfkPar &p : data.vymera.par) {
+        if (p.priznak_kontextu == 1)
+            out[p.id].dosavadni = true;
+        else if (p.priznak_kontextu == 3)
+            out[p.id].novy = true;
+    }
+    return out;
+}
+
 QString VfkDrawingBuilder::pointNumber(int ku, int zpmz, long long cb, int planKu, int planZpmz)
 {
     return (ku == planKu && zpmz == planZpmz)
@@ -91,7 +119,8 @@ QString VfkDrawingBuilder::pointNumber(int ku, int zpmz, long long cb, int planK
         : QStringLiteral("%1-%2").arg(zpmz).arg(cb);
 }
 
-DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator)
+DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator,
+                                     const MapoveZnacky &znacky)
 {
     DrawingData out;
     const VfkGraphics &g = data.graphics;
@@ -252,11 +281,24 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
             addPoint(p);
 
     // --- parcelní čísla (OP s textem) a značky druhu pozemku (OP bez textu)
+    // Kreslí se jen čísla parcel z výkazu výměr. Červeně jen parcely, které jsou
+    // jen v novém stavu; parcela v obou stavech (i přesunuté číslo) černě.
+    // Rušená poloha čísla (OP s příznakem 1) zůstává přeškrtnutá (bod 17.9).
+    // Prázdný výkaz (VFK bez parcel PAR) → nic se nekontroluje ani nevynechává,
+    // čísla se kreslí všechna a barva je podle příznaku kontextu OP.
+    const QHash<long long, VykazParcel> vykaz = vykazParcely(data);
+    const bool checkVykaz = !vykaz.isEmpty();
     for (const VfkOp &o : g.op) {
         const Flags f = opFlags.value(o.id);
         if (!useRow(o, f))
             continue;
         if (!o.text.trimmed().isEmpty()) {
+            if (checkVykaz && !vykaz.contains(o.par_id)) {
+                out.hiddenTexts << o.text.trimmed();
+                continue;
+            }
+            const VykazParcel vp = checkVykaz ? vykaz.value(o.par_id)
+                                              : VykazParcel{f.state() != DrawState::New, true};
             DrawText t;
             t.text  = o.text.trimmed();
             t.kind  = o.opar_type;
@@ -264,7 +306,9 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
             t.x     = o.x;
             t.angle = o.uhel;
             t.vztaznyBod = o.vztazny_bod;
-            t.state = f.state();
+            t.state = f.state() == DrawState::Cancelled ? DrawState::Cancelled
+                    : vp.jenNovy()                      ? DrawState::New
+                                                        : DrawState::Existing;
             t.parId = o.par_id;
             out.texts.push_back(t);
         } else if (o.y != 0.0 || o.x != 0.0) {
@@ -323,6 +367,50 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
         }
         return best;
     };
+    // --- značka druhu pozemku nad parcelním číslem (bod 10.4, 17.8 f))
+    // Pro každou parcelu nového stavu výkazu podle DRUPOZ_KOD / ZPVYPA_KOD.
+    // Červeně, když je parcela jen v novém stavu nebo se jí mění druh / využití,
+    // jinak černě. Kreslí se nad nezrušené (platné) parcelní číslo parcely.
+    QSet<int> textsWithSign;
+    {
+        QHash<long long, const VfkPar *> dosavadni, novy;
+        for (const VfkPar &p : data.vymera.par) {
+            if (p.priznak_kontextu == 1) dosavadni.insert(p.id, &p);
+            else if (p.priznak_kontextu == 3) novy.insert(p.id, &p);
+        }
+        auto signFor = [&](const VfkPar &p) -> QString {
+            const auto v = znacky.vyuzitiZnacka.find(p.zpus_vyuz);
+            if (p.zpus_vyuz && v != znacky.vyuzitiZnacka.end())
+                return v->second;
+            const auto d = znacky.druhZnacka.find(p.druh_poz);
+            return d != znacky.druhZnacka.end() ? d->second : QString();
+        };
+        for (auto it = novy.cbegin(); it != novy.cend(); ++it) {
+            const VfkPar &p = *it.value();
+            const QString sign = signFor(p);
+            if (sign.isEmpty())
+                continue;
+            int textIndex = -1;
+            for (int i = 0; i < int(out.texts.size()); ++i)
+                if (out.texts[i].parId == p.id && out.texts[i].state != DrawState::Cancelled) {
+                    textIndex = i;
+                    break;
+                }
+            if (textIndex < 0)
+                continue;                                    // parcela nemá v kresbě číslo
+            const VfkPar *old = dosavadni.value(p.id, nullptr);
+            const bool zmena = !old || old->druh_poz != p.druh_poz || old->zpus_vyuz != p.zpus_vyuz;
+
+            DrawSymbol sym{QStringLiteral("PAR"), QString::number(p.druh_poz), 0,
+                           out.texts[textIndex].y, out.texts[textIndex].x, 0.0,
+                           zmena ? DrawState::New : DrawState::Existing};
+            sym.textIndex = textIndex;
+            sym.sign = sign;
+            out.symbols.push_back(sym);
+            textsWithSign.insert(textIndex);
+        }
+    }
+
     for (const VfkOb &b : g.ob) {
         const Flags f = obFlags.value(b.id);
         if (!useRow(b, f) || (b.y == 0.0 && b.x == 0.0))
@@ -330,6 +418,8 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
         DrawSymbol sym{QStringLiteral("OB"), b.obrbud_type, b.typppd_kod,
                        b.y, b.x, b.uhel, f.state()};
         sym.textIndex = parcelTextOf(b.bud_id, sym.state);
+        if (sym.textIndex >= 0 && textsWithSign.contains(sym.textIndex))
+            continue;                                        // nad číslem už značka je (podle druhu)
         out.symbols.push_back(sym);
     }
 

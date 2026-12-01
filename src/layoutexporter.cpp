@@ -180,7 +180,7 @@ QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, dou
     };
     for (const DrawSymbol &s : dd.symbols)
         symbols.append(QJsonObject{
-            {"sign", signOf(s)}, {"aboveText", s.textIndex},
+            {"sign", s.sign.isEmpty() ? signOf(s) : s.sign}, {"aboveText", s.textIndex},
             {"src", s.source}, {"kind", s.kind}, {"typppd", double(s.typppd)},
             {"y", s.y}, {"x", s.x}, {"angle", s.angle}, {"state", toString(s.state)},
         });

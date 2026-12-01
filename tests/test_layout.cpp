@@ -145,6 +145,57 @@ int main(int argc, char *argv[])
                   .arg(gz.value(QStringLiteral("view")).toObject().value(QStringLiteral("scale")).toInt()));
     }
 
+    // ---- parcelní čísla jen z výkazu výměr, červeně jen parcely jen v novém stavu
+    {
+        const auto vykaz = VfkDrawingBuilder::vykazParcely(ProcessVFK::getData());
+        bool onlyVykaz = true, colorsOk = true;
+        for (const DrawText &t : drawing.texts) {
+            if (!t.parId || vykaz.isEmpty())
+                continue;                                   // texty DPM / prázdný výkaz se nekontroluje
+            if (!vykaz.contains(t.parId))
+                onlyVykaz = false;
+            else if ((t.state == DrawState::New) != vykaz.value(t.parId).jenNovy())
+                colorsOk = false;
+        }
+        check(onlyVykaz, QStringLiteral("only parcels of vykaz vymer are labelled (%1 hidden)")
+                             .arg(drawing.hiddenTexts.size()));
+        check(colorsOk, QStringLiteral("red parcel numbers = parcels only in the new state"));
+
+        // každé vynechané číslo je v mistake.txt právě jednou
+        const QStringList mistakes = VfkDrawingBuilder::mistakes(ProcessVFK::getData());
+        bool allListed = true;
+        for (const QString &cislo : drawing.hiddenTexts)
+            allListed &= mistakes.count(cislo + QStringLiteral(
+                " je v kresbě .vfk, ale není ve výkazu dosavadního a nového stavu KN")) == 1;
+        check(allListed, QStringLiteral("mistake.txt lists every hidden parcel number once (%1)")
+                             .arg(mistakes.size()));
+        if (vykaz.isEmpty())
+            check(drawing.hiddenTexts.isEmpty() && mistakes.isEmpty(),
+                  QStringLiteral("empty vykaz: nothing hidden, no mistake.txt"));
+        for (const QString &m : mistakes)
+            out << "        " << m << "\n";
+
+        // značka druhu pozemku nad číslem každé parcely nového stavu, která značku má
+        const MapoveZnacky mz;
+        int expected = 0, found = 0;
+        for (const VfkPar &p : ProcessVFK::getData().vymera.par) {
+            if (p.priznak_kontextu != 3 || !mz.druhZnacka.count(p.druh_poz))
+                continue;
+            bool hasText = false;
+            for (const DrawText &t : drawing.texts)
+                hasText |= t.parId == p.id && t.state != DrawState::Cancelled;
+            if (!hasText)
+                continue;
+            ++expected;
+            for (const DrawSymbol &s : drawing.symbols)
+                if (s.source == QLatin1String("PAR") && s.textIndex >= 0
+                    && drawing.texts[s.textIndex].parId == p.id
+                    && s.sign == mz.druhZnacka.at(p.druh_poz))
+                    ++found;
+        }
+        check(found == expected, QStringLiteral("land type sign above %1 parcel number(s)").arg(expected));
+    }
+
     // ---- re-export keeps a moved (unlocked) object and resets a locked one
     QJsonObject moved = root;
     QJsonArray movedObjects;

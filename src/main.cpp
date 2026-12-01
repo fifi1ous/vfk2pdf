@@ -1,6 +1,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QString>
@@ -8,6 +9,7 @@
 #include <cstdio>
 
 #include "layoutexporter.h"
+#include "vfkdrawingbuilder.h"
 #include "processvfk.h"
 #include "vfk_maps.h"
 
@@ -262,5 +264,24 @@ int main(int argc, char *argv[])
     if (!LayoutExporter::exportLayout(ProcessVFK::getData(), layoutPath, {}, LayoutExporter::Sheet{}, path))
         return 1;
     out << "Layout: " << QFileInfo(layoutPath).absoluteFilePath() << "\n";
+
+    // nesrovnalosti kresby a výkazu → mistake.txt vedle layout.json
+    // (bez nesrovnalostí nebo s prázdným výkazem se nic nezapisuje a starý
+    // mistake.txt se smaže, aby nemátl)
+    const QString mistakePath = QFileInfo(layoutPath).absoluteDir().filePath(QStringLiteral("mistake.txt"));
+    const QStringList mistakes = VfkDrawingBuilder::mistakes(ProcessVFK::getData());
+    if (mistakes.isEmpty()) {
+        QFile::remove(mistakePath);
+        out << "Chyby:  žádné\n";
+    } else {
+        QFile f(mistakePath);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            err << "Nelze zapsat " << mistakePath << "\n";
+            return 1;
+        }
+        f.write((mistakes.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
+        out << "Chyby:  " << QFileInfo(mistakePath).absoluteFilePath()
+            << " (" << mistakes.size() << ")\n";
+    }
     return 0;
 }

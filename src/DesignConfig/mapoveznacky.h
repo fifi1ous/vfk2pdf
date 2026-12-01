@@ -2,6 +2,7 @@
 #define MAPOVEZNACKY_H
 
 #include <QString>
+#include <map>
 #include <vector>
 
 // Mapové značky katastrální mapy – příloha vyhl. 357/2013 Sb., bod 10.
@@ -113,6 +114,23 @@ struct MapoveZnacky
           QStringLiteral("orientuje se směrem do části pozemku zatížené věcným břemenem") },
     };
 
+    // ---- značka nad parcelním číslem podle druhu pozemku (PAR.DRUPOZ_KOD) – bod 10.4, 17.8 f)
+    // 2 orná půda nemá značku (3.01 jen v náčrtu); 11 vodní plocha a 14 ostatní plocha
+    // mají značku podle způsobu využití (ZPVYPA_KOD) – doplnit do vyuzitiZnacka
+    std::map<int, QString> druhZnacka = {
+        { 3,  "3.02" },   // chmelnice
+        { 4,  "3.03" },   // vinice
+        { 5,  "3.04" },   // zahrada
+        { 6,  "3.05" },   // ovocný sad
+        { 7,  "3.06" },   // trvalý travní porost
+        { 8,  "3.06" },   // trvalý travní porost (dřívější kód)
+        { 10, "3.08" },   // lesní pozemek
+        { 13, "4.02" },   // zastavěná plocha a nádvoří – čtverec budovy
+    };
+    // ZPVYPA_KOD → značka (např. hřbitov 3.15, park 3.14, neplodná půda 3.16,
+    // koryto vodního toku 8.02, vodní nádrž 8.03, zamokřená plocha 8.04)
+    std::map<int, QString> vyuzitiZnacka = {};
+
     // ---- 10.4 druhy pozemků a způsob jejich využití, 10.5 ochrana, 10.6 stavební objekty
     // prims = kresba značky; doplnit podle výkresů v příloze (strany 83–86), dokud je
     // prázdná, editor značku nekreslí a přehled (--legend) hlásí „kresba chybí“
@@ -122,7 +140,11 @@ struct MapoveZnacky
         { "3.01", QStringLiteral("Orná půda"),                              "druh_pozemku", QStringLiteral("jen v náčrtu"), true },
         { "3.02", QStringLiteral("Chmelnice"),                              "druh_pozemku", kNadCislem },
         { "3.03", QStringLiteral("Vinice"),                                 "druh_pozemku", kNadCislem },
-        { "3.04", QStringLiteral("Zahrada"),                                "druh_pozemku", kNadCislem },
+        // kroužek Ø 1,5 mm stojící na čáře, čára od spodku kroužku doprava, celková šířka 2,5 mm
+        // (vztažný bod = střed spodní hrany značky)
+        { "3.04", QStringLiteral("Zahrada"),                                "druh_pozemku", kNadCislem, false, false,
+          { { SignPrim::Circle,   { -0.5, 0.75, 0.75 } },
+            { SignPrim::Polyline, { -0.5, 0.0, 1.25, 0.0 } } } },
         { "3.05", QStringLiteral("Ovocný sad"),                             "druh_pozemku", kNadCislem },
         { "3.06", QStringLiteral("Trvalý travní porost"),                   "druh_pozemku", kNadCislem },
         { "3.08", QStringLiteral("Lesní půda bez rozlišení druhu porostu"), "druh_pozemku", kNadCislem },

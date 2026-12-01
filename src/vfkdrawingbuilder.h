@@ -2,10 +2,12 @@
 #define VFKDRAWINGBUILDER_H
 
 #include <QChar>
+#include <QHash>
 #include <QString>
 #include <QStringList>
 #include <vector>
 
+#include "DesignConfig/mapoveznacky.h"
 #include "structures.h"
 
 // Data grafického znázornění GP z bloků katastrální mapy (SBP + HP/OB/DPM/ZVB,
@@ -73,6 +75,18 @@ struct DrawSymbol
     DrawState state = DrawState::Existing;
     int       textIndex = -1;        // >= 0: značka patří k parcelnímu číslu texts[textIndex]
                                      // a kreslí se nad ním (budova nad číslem stavební parcely)
+    QString   sign;                  // číslo mapové značky ("3.04"); prázdné = podle source/kind
+};
+
+// Parcely výkazu dosavadního a nového stavu (PAR z VFK geometrického plánu):
+//   dosavadní stav = záznamy PAR s PRIZNAK_KONTEXTU 1, nový stav = PRIZNAK_KONTEXTU 3.
+// Klíčem je PAR.ID (aktualizovaná parcela má v obou stavech stejné ID).
+// TODO: až bude hotový VfkTableBuilder::vykazVymer(), brát parcely z něj.
+struct VykazParcel
+{
+    bool dosavadni = false;          // je v dosavadním stavu výkazu
+    bool novy      = false;          // je v novém stavu výkazu
+    bool jenNovy() const { return novy && !dosavadni; }
 };
 
 struct DrawingData
@@ -87,14 +101,25 @@ struct DrawingData
     double minY = 0.0, maxY = 0.0, minX = 0.0, maxX = 0.0;
 
     QStringList warnings;            // např. SBP odkazuje na neexistující SOBR
+    QStringList hiddenTexts;         // parcelní čísla vynechaná, protože parcela není ve výkazu
 };
 
 class VfkDrawingBuilder
 {
 public:
-    static DrawingData build(const VfkData &data, QChar decimalSeparator = QLatin1Char(','));
+    static DrawingData build(const VfkData &data, QChar decimalSeparator = QLatin1Char(','),
+                             const MapoveZnacky &znacky = MapoveZnacky{});
 
     // číslo bodu ve formátu seznamu souřadnic: body ZPMZ plánu "7", ostatní "44-5"
+    // Nesrovnalosti kresby a výkazu pro mistake.txt, jedna věta na řádek:
+    // "{parcelní číslo} je v kresbě .vfk, ale není ve výkazu dosavadního a nového stavu KN"
+    // (parcelní čísla OP, jejichž parcela není v PAR; každé číslo jen jednou).
+    // Je-li výkaz prázdný (žádná parcela PAR), nekontroluje se nic a seznam je prázdný.
+    static QStringList mistakes(const VfkData &data);
+
+    // PAR.ID → stav parcely ve výkazu výměr; parcely mimo výkaz v mapě chybí
+    static QHash<long long, VykazParcel> vykazParcely(const VfkData &data);
+
     static QString pointNumber(int ku, int zpmz, long long cb, int planKu, int planZpmz);
 };
 
