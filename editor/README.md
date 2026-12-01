@@ -20,6 +20,15 @@ layout.json, every object has `page` = index from 0). In the *Layout* tab:
   corner of the page when its format changes (popisové pole: bottom right, 15 mm margin).
 - A red frame = the object overlaps another one on the same page or leaves its page.
 
+## Size of the drawing
+
+Select the grafické znázornění: the side panel shows its **scale** – a smaller number (1 : 1000 instead of
+1 : 2000) makes the drawing bigger; the window grows with it and the drawing stays centred where it was.
+The square **handles** on its frame make the window bigger or crop it without changing the scale (the
+drawing keeps its place on the sheet; whatever is outside the window is not drawn). *Fit window* sets the
+window back to the whole drawing. Stored as `view.scale`, `view.offsetX/offsetY`, `width`, `height` and
+`viewEdited: true`, which the C++ export keeps.
+
 ## Labels of the drawing
 
 Select the grafické znázornění (click it), then drag a point number, a distance, a parcel number or
@@ -30,7 +39,8 @@ put it back, *Reset all labels* in the side panel resets them all. Stored in the
 
 ## Fields
 
-All fields of the popisové pole are in the side panel; clicking a field on the sheet jumps to its
+All fields of the popisové pole are in the collapsible *Fields* panel (closed by default, the browser
+remembers it); clicking a field on the sheet jumps to its
 input. A typed value is stored with `"edited": true` and wins over the value from the VFK.
 
 *Save layout.json* writes it back – in Chrome/Edge straight into the opened file, otherwise as a

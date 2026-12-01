@@ -136,6 +136,10 @@ int chooseScale(const std::vector<int> &scales, double spanY, double spanX, doub
 // Velikost objektu = rozsah kresby v měřítku + padding, nejvýš maxW × maxH.
 QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, double x, double y)
 {
+    QJsonArray scalesJson;
+    for (int sc : d.scales)
+        scalesJson.append(sc);
+
     const double k = 1000.0 / scale;   // mm na listu / m v terénu
     const double w = round2((dd.maxY - dd.minY) * k + 2.0 * d.padding);
     const double h = round2((dd.maxX - dd.minX) * k + 2.0 * d.padding);
@@ -190,8 +194,12 @@ QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, dou
         {"x", round2(x)}, {"y", round2(y)}, {"width", w}, {"height", h},
         {"font", d.font},
         // S-JTSK → mm objektu: x = offset + (y0 − Y)·1000/scale, y = offset + (X − x0)·1000/scale
+        // extent + scales + padding: editor can change the scale (bigger drawing) and the window
         {"view", QJsonObject{
              {"scale", scale}, {"y0", dd.maxY}, {"x0", dd.minX}, {"offset", d.padding},
+             {"offsetX", d.padding}, {"offsetY", d.padding}, {"padding", d.padding},
+             {"extent", QJsonObject{{"minY", dd.minY}, {"maxY", dd.maxY}, {"minX", dd.minX}, {"maxX", dd.maxX}}},
+             {"scales", scalesJson},
          }},
         {"style", QJsonObject{
              {"lineWidth", d.lineWidth},
@@ -273,6 +281,7 @@ QHash<QString, PrevState> previousPositions(const QJsonObject &previous)
 // Úpravy z editoru, které opakovaný export převezme z předchozího layout.json
 // (objekty se párují podle "id"):
 //   - "labelOffsets" – posunuté popisky grafického znázornění (klíč -> [dx, dy] mm)
+//   - "viewEdited": true – změněné měřítko / okno kresby (view, width, height)
 //   - pole s "edited": true – hodnota vyplněná / opravená v editoru; má přednost
 //     před hodnotou z VFK i z parametru `values`
 void keepUserEdits(QJsonArray &objects, const QJsonObject &previous)
@@ -286,6 +295,19 @@ void keepUserEdits(QJsonArray &objects, const QJsonObject &previous)
         const QJsonObject p = prev.value(o.value(QStringLiteral("id")).toString());
         if (p.isEmpty())
             continue;
+
+        // měřítko a okno kresby změněné v editoru ("viewEdited": true)
+        if (p.value(QStringLiteral("viewEdited")).toBool() && o.contains(QStringLiteral("view"))) {
+            QJsonObject view = o.value(QStringLiteral("view")).toObject();
+            const QJsonObject pv = p.value(QStringLiteral("view")).toObject();
+            for (const char *k : {"scale", "y0", "x0", "offset", "offsetX", "offsetY"})
+                if (pv.contains(QLatin1String(k)))
+                    view[QLatin1String(k)] = pv.value(QLatin1String(k));
+            o[QStringLiteral("view")] = view;
+            o[QStringLiteral("width")] = p.value(QStringLiteral("width"));
+            o[QStringLiteral("height")] = p.value(QStringLiteral("height"));
+            o[QStringLiteral("viewEdited")] = true;
+        }
 
         const QJsonObject offsets = p.value(QStringLiteral("labelOffsets")).toObject();
         if (!offsets.isEmpty())

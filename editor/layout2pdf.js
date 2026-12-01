@@ -272,10 +272,17 @@
         const lw = (st.lineWidth || 0.18) * MM;
 
         // S-JTSK (Y, X) → pt na stránce objektu
+        // offsetX / offsetY = posun kresby v okně (okno jde v editoru zvětšit / oříznout)
+        const ox = v.offsetX != null ? v.offsetX : v.offset, oy = v.offsetY != null ? v.offsetY : v.offset;
         const P = (Y, X) => ({
-          x: (BLEED + v.offset + (v.y0 - Y) * k) * MM,
-          y: (ctx.H - BLEED - (v.offset + (X - v.x0) * k)) * MM,
+          x: (BLEED + ox + (v.y0 - Y) * k) * MM,
+          y: (ctx.H - BLEED - (oy + (X - v.x0) * k)) * MM,
         });
+
+        // kresba jen uvnitř okna objektu (obj.width × obj.height)
+        const ops = ctx.PDFLib;
+        page.pushOperators(ops.pushGraphicsState(),
+          ops.rectangle(BLEED * MM, BLEED * MM, obj.width * MM, obj.height * MM), ops.clip(), ops.endPath());
         const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
         const add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
         const mul = (a, f) => ({ x: a.x * f, y: a.y * f });
@@ -496,6 +503,7 @@
             line({ x: at.x - h, y: at.y - h }, { x: at.x + h, y: at.y + h }, RED, lw);
           }
         }
+        page.pushOperators(ops.popGraphicsState());
       },
     },
   };
@@ -513,6 +521,66 @@
       return out;
     }
     throw new Error("Unsupported font data");
+  }
+
+  // ------------------------------------------------------------------ okno a měřítko kresby (Drawing)
+
+  // rozsah kresby v S-JTSK: view.extent (export), jinak z geometrie
+  function drawingExtent(obj) {
+    const e = obj.view && obj.view.extent;
+    if (e && e.maxY >= e.minY) return e;
+    let r = null;
+    const ext = (Y, X) => {
+      if (!r) r = { minY: Y, maxY: Y, minX: X, maxX: X };
+      r.minY = Math.min(r.minY, Y); r.maxY = Math.max(r.maxY, Y);
+      r.minX = Math.min(r.minX, X); r.maxX = Math.max(r.maxX, X);
+    };
+    for (const l of obj.lines || []) for (const p of l.pts || []) ext(p[0], p[1]);
+    for (const p of obj.points || []) ext(p.y, p.x);
+    for (const t of obj.texts || []) ext(t.y, t.x);
+    return r || { minY: 0, maxY: 0, minX: 0, maxX: 0 };
+  }
+
+  // S-JTSK (Y, X) → mm v objektu (osa y dolů)
+  function drawingToMm(obj, Y, X) {
+    const v = obj.view, k = 1000 / v.scale;
+    const ox = v.offsetX != null ? v.offsetX : v.offset, oy = v.offsetY != null ? v.offsetY : v.offset;
+    return { x: ox + (v.y0 - Y) * k, y: oy + (X - v.x0) * k };
+  }
+
+  // nové měřítko: okno = rozsah kresby + padding, střed kresby zůstane na listu na místě
+  // (mění obj.view, width, height, x, y)
+  function setDrawingScale(obj, scale) {
+    const v = obj.view, e = drawingExtent(obj);
+    const c = drawingToMm(obj, (e.minY + e.maxY) / 2, (e.minX + e.maxX) / 2);
+    const cx = obj.x + c.x, cy = obj.y + c.y;              // střed kresby na listu
+    const pad = v.padding != null ? v.padding : v.offset, k = 1000 / scale;
+    v.scale = scale;
+    v.y0 = e.maxY; v.x0 = e.minX;
+    v.offset = v.offsetX = v.offsetY = pad;
+    obj.width = +((e.maxY - e.minY) * k + 2 * pad).toFixed(2);
+    obj.height = +((e.maxX - e.minX) * k + 2 * pad).toFixed(2);
+    obj.x = +(cx - obj.width / 2).toFixed(1);
+    obj.y = +(cy - obj.height / 2).toFixed(1);
+    obj.viewEdited = true;
+    return obj;
+  }
+
+  // okno = celá kresba v aktuálním měřítku (+ padding)
+  function fitDrawingWindow(obj) {
+    return setDrawingScale(obj, obj.view.scale);
+  }
+
+  // nové okno {x, y, w, h} (mm na listu), kresba na listu zůstane na místě
+  function setDrawingWindow(obj, r) {
+    const v = obj.view;
+    const ox = v.offsetX != null ? v.offsetX : v.offset, oy = v.offsetY != null ? v.offsetY : v.offset;
+    v.offsetX = +(ox + obj.x - r.x).toFixed(2);
+    v.offsetY = +(oy + obj.y - r.y).toFixed(2);
+    obj.x = +r.x.toFixed(1); obj.y = +r.y.toFixed(1);
+    obj.width = +r.w.toFixed(1); obj.height = +r.h.toFixed(1);
+    obj.viewEdited = true;
+    return obj;
   }
 
   // ------------------------------------------------------------------ stránky
@@ -693,5 +761,5 @@
     return await doc.save();
   }
 
-  return { render, renderObject, renderLegend, lineStyleOf, drawSign, paper, pagesOf, pageOf, PAPER, MM, BLEED, wrap };
+  return { render, renderObject, renderLegend, setDrawingScale, fitDrawingWindow, setDrawingWindow, drawingExtent, lineStyleOf, drawSign, paper, pagesOf, pageOf, PAPER, MM, BLEED, wrap };
 });

@@ -74,7 +74,20 @@
     padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--fg); resize: vertical; }
   #fields input:focus, #fields textarea:focus { outline: 2px solid #2e8540; border-color: transparent; }
   #fields .edited { color: #2e8540; font-size: 11px; margin-left: 4px; }
-  #labelsBox button { padding: 3px 10px; font-size: 12px; }
+  #drawingBox button, #drawingBox select { padding: 3px 10px; font-size: 12px; }
+  #drawingBox .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; font-size: 13px; }
+  details.panel { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 4px; }
+  details.panel > summary { cursor: pointer; list-style: none; font-size: 12px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); padding: 6px 0; display: flex; align-items: center; gap: 6px; user-select: none; }
+  details.panel > summary::-webkit-details-marker { display: none; }
+  details.panel > summary::before { content: "▸"; font-size: 11px; transition: transform .15s; }
+  details.panel[open] > summary::before { transform: rotate(90deg); }
+  details.panel > summary .count { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  /* okno kresby – úchyty pro zvětšení / oříznutí */
+  .obj .rh { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: #fff; border: 1.5px solid var(--accent);
+    border-radius: 2px; display: none; z-index: 3; touch-action: none; }
+  .obj.sel .rh { display: block; }
+  #resizeGhost { position: absolute; border: 1.5px dashed var(--accent); background: rgba(31,95,168,.06); pointer-events: none; z-index: 5; }
   .obj .tag { position: absolute; left: 0; top: -20px; font-size: 11px; background: var(--accent); color: #fff;
               padding: 1px 6px; border-radius: 3px; white-space: nowrap; display: none; pointer-events: none; }
   .obj.sel .tag, .obj.dragging .tag { display: block; }
@@ -101,17 +114,25 @@
     corner of the page). Arrow keys move the selected object by 0.1 mm, with Shift by 1 mm.
     🔒 = locked in the design (popisové pole): it stays in its corner of the page when the format changes.</p>
 
-  <div id="labelsBox" hidden>
-    <h2>Labels of the drawing</h2>
-    <p class="hint">With the grafické znázornění selected, drag a point number, a distance, a parcel number or a map
-      sign. Double-click a label to put it back. <span id="labelsInfo"></span></p>
+  <div id="drawingBox" hidden>
+    <h2>Grafické znázornění</h2>
+    <div class="row">Scale
+      <select id="drawScale" title="Scale of the drawing – a smaller number makes it bigger"></select>
+      <button id="btnFitWindow" title="Window = the whole drawing at this scale">Fit window</button>
+    </div>
+    <p class="hint">Window <span id="windowInfo"></span>. Drag the square handles on its frame to make the window
+      bigger or to crop it – the drawing keeps its scale and place on the sheet.</p>
+    <p class="hint">Drag a point number, a distance, a parcel number or a map sign to move it; double-click a label
+      to put it back. <span id="labelsInfo"></span></p>
     <button id="btnResetLabels">Reset all labels</button>
   </div>
 
-  <h2>Fields</h2>
-  <div id="fields"><p class="hint">No layout loaded.</p></div>
-  <p class="hint">Click a field on the sheet to fill it in. Values typed here are kept when the C++ export
-    writes the same layout.json again (they win over the values from the VFK).</p>
+  <details class="panel" id="fieldsBox">
+    <summary>Fields – popisové pole <span class="count" id="fieldsCount"></span></summary>
+    <div id="fields"><p class="hint">No layout loaded.</p></div>
+    <p class="hint">Click a field on the sheet to fill it in. Values typed here are kept when the C++ export
+      writes the same layout.json again (they win over the values from the VFK).</p>
+  </details>
 
   <h2>Options</h2>
   <label><input type="checkbox" id="optEmpty" checked> Show empty fields as <code>{key}</code></label>
@@ -395,7 +416,8 @@
     const vp = page.getViewport({ scale: (pxPerMm * dpr) / Layout2Pdf.MM });
     canvas.width = Math.ceil(vp.width);
     canvas.height = Math.ceil(vp.height);
-    await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    // transparent like the Form XObject in the PDF – objects under it stay visible
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp, background: "rgba(0,0,0,0)" }).promise;
     pdf.destroy();
     old.replaceWith(canvas);
   }
@@ -414,13 +436,15 @@
       await rasterize(v);
       buildOverlays(id);
       showLabelsInfo();
+      if (!document.activeElement || !document.activeElement.closest("#objects")) showObjects();
     }, delay || 0));
   }
 
   // ------------------------------------------------------------------ labels and fields on the sheet
   function buildOverlays(id) {
     const v = views.get(id), o = objById(id);
-    v.el.querySelectorAll(".lbl, .fld").forEach((e) => e.remove());
+    v.el.querySelectorAll(".lbl, .fld, .rh").forEach((e) => e.remove());
+    if (o.type === "Drawing" && o.view) addResizeHandles(o);
     const box = (e, b) => Object.assign(e.style, {
       left: (BLEED + b.x) * pxPerMm + "px", top: (BLEED + b.y) * pxPerMm + "px",
       width: b.w * pxPerMm + "px", height: b.h * pxPerMm + "px",
@@ -484,15 +508,77 @@
     });
   }
 
+  // panel of the selected grafické znázornění: scale, window, labels
+  const DEFAULT_SCALES = [100, 200, 250, 500, 1000, 2000, 2880, 5000, 10000];
   function showLabelsInfo() {
     const o = selectedId && objById(selectedId);
     const v = o && views.get(o.id);
-    const has = !!(v && v.labels.length);
-    $("labelsBox").hidden = !has;
-    if (!has) return;
+    const isDrawing = !!(v && o.type === "Drawing" && o.view);
+    $("drawingBox").hidden = !isDrawing;
+    if (!isDrawing) return;
+    const scales = [...new Set([...(o.view.scales || DEFAULT_SCALES), o.view.scale])].sort((a, b) => a - b);
+    $("drawScale").innerHTML = scales.map((sc) =>
+      `<option value="${sc}"${sc === o.view.scale ? " selected" : ""}>1 : ${sc}</option>`).join("");
+    $("windowInfo").textContent = `${o.width.toFixed(1)} × ${o.height.toFixed(1)} mm`;
     const moved = Object.keys(o.labelOffsets || {}).length;
     $("labelsInfo").textContent = `${v.labels.length} labels, ${moved} moved.`;
     $("btnResetLabels").disabled = moved === 0;
+  }
+
+  // window of the drawing: handles on the frame, the drawing stays in place (setDrawingWindow)
+  const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+  function addResizeHandles(o) {
+    const v = views.get(o.id);
+    for (const [dir, [fx, fy]] of Object.entries(HANDLES)) {
+      const e = document.createElement("div");
+      e.className = "rh";
+      e.style.left = (BLEED + fx * v.w) * pxPerMm + "px";
+      e.style.top = (BLEED + fy * v.h) * pxPerMm + "px";
+      e.style.cursor = dir.length === 2 ? (dir === "nw" || dir === "se" ? "nwse-resize" : "nesw-resize")
+                                        : (dir === "n" || dir === "s" ? "ns-resize" : "ew-resize");
+      e.title = "Drag to make the window bigger or smaller";
+      let start = null, ghost = null, rect = null;
+      e.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.stopPropagation(); ev.preventDefault();
+        e.setPointerCapture(ev.pointerId);
+        start = { px: ev.clientX, py: ev.clientY, x: o.x, y: o.y, w: o.width, h: o.height };
+        ghost = document.createElement("div");
+        ghost.id = "resizeGhost";
+        $("pages").appendChild(ghost);
+      });
+      e.addEventListener("pointermove", (ev) => {
+        if (!start) return;
+        const p = pageSize(o.page), MIN = 10;
+        const dx = (ev.clientX - start.px) / pxPerMm, dy = (ev.clientY - start.py) / pxPerMm;
+        let x0 = start.x, y0 = start.y, x1 = start.x + start.w, y1 = start.y + start.h;
+        if (dir.includes("w")) x0 = Math.max(0, Math.min(x0 + dx, x1 - MIN));
+        if (dir.includes("e")) x1 = Math.min(p.width, Math.max(x1 + dx, x0 + MIN));
+        if (dir.includes("n")) y0 = Math.max(0, Math.min(y0 + dy, y1 - MIN));
+        if (dir.includes("s")) y1 = Math.min(p.height, Math.max(y1 + dy, y0 + MIN));
+        rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+        const sheet = sheetEls[o.page];
+        Object.assign(ghost.style, {
+          left: sheet.offsetLeft + rect.x * pxPerMm + "px", top: sheet.offsetTop + rect.y * pxPerMm + "px",
+          width: rect.w * pxPerMm + "px", height: rect.h * pxPerMm + "px",
+        });
+        $("windowInfo").textContent = `${rect.w.toFixed(1)} × ${rect.h.toFixed(1)} mm`;
+      });
+      const end = () => {
+        if (!start) return;
+        start = null;
+        ghost.remove();
+        if (!rect) return;
+        Layout2Pdf.setDrawingWindow(o, rect);
+        rect = null;
+        setDirty(true);
+        rerender(o.id);
+        showObjects();
+      };
+      e.addEventListener("pointerup", end);
+      e.addEventListener("pointercancel", end);
+      v.el.appendChild(e);
+    }
   }
 
   // ------------------------------------------------------------------ field form
@@ -505,7 +591,12 @@
     stejnopis_dne: "Stejnopis – dne", stejnopis_cislo: "Stejnopis – číslo",
   };
   const fieldName = (k) => FIELD_NAMES[k] || k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  function updateFieldCount() {
+    const all = layout.objects.flatMap((o) => o.fields || []);
+    $("fieldsCount").textContent = all.length ? `${all.filter((f) => f.value).length} / ${all.length} filled` : "";
+  }
   function buildFieldForm() {
+    updateFieldCount();
     const box = $("fields");
     box.innerHTML = "";
     const blocks = layout.objects.filter((o) => (o.fields || []).length);
@@ -530,6 +621,7 @@
           f.value = inp.value;
           f.edited = true;
           mark.textContent = "edited";
+          updateFieldCount();
           setDirty(true);
           rerender(o.id, 250);
         });
@@ -540,6 +632,7 @@
     }
   }
   function focusField(id, key) {
+    $("fieldsBox").open = true;
     const inp = document.querySelector(`#fields [data-field="${CSS.escape(id + "|" + key)}"]`);
     if (!inp) return;
     inp.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -759,6 +852,33 @@
   ["optEmpty", "fontRegular", "fontBold"].forEach((id) => $(id).addEventListener("change", () => layout && buildSheet()));
   ["optBoxes", "optEmbed"].forEach((id) => $(id).addEventListener("change", () => !$("pdfView").hidden && showPdfTab()));
   $("btnSave").addEventListener("click", saveLayout);
+  // panel "Fields" open / closed – remembered by this browser
+  try { $("fieldsBox").open = localStorage.getItem("vfk2pdf.fieldsOpen") === "1"; } catch (e) { /* no storage */ }
+  $("fieldsBox").addEventListener("toggle", () => {
+    try { localStorage.setItem("vfk2pdf.fieldsOpen", $("fieldsBox").open ? "1" : "0"); } catch (e) { /* no storage */ }
+  });
+
+  // scale of the drawing (bigger / smaller drawing, the window follows)
+  $("drawScale").addEventListener("change", (e) => {
+    const o = selectedId && objById(selectedId);
+    if (!o || !o.view) return;
+    Layout2Pdf.setDrawingScale(o, parseInt(e.target.value, 10));
+    setDirty(true);
+    rerender(o.id);
+    showObjects();
+    status(`Scale of ${o.id}: 1 : ${o.view.scale}, window ${o.width.toFixed(1)} × ${o.height.toFixed(1)} mm` +
+           (o.x < 0 || o.y < 0 || o.x + o.width > pageSize(o.page).width || o.y + o.height > pageSize(o.page).height
+             ? " – it doesn't fit on the page, move it or crop the window." : "."));
+  });
+  $("btnFitWindow").addEventListener("click", () => {
+    const o = selectedId && objById(selectedId);
+    if (!o || !o.view) return;
+    Layout2Pdf.fitDrawingWindow(o);
+    setDirty(true);
+    rerender(o.id);
+    showObjects();
+  });
+
   $("btnResetLabels").addEventListener("click", () => {
     const o = selectedId && objById(selectedId);
     if (!o || !o.labelOffsets) return;

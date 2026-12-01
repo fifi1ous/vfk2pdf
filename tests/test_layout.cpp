@@ -288,8 +288,16 @@ int main(int argc, char *argv[])
                 }
                 o[QStringLiteral("fields")] = fields;
             }
-            if (id == QLatin1String("graficke_znazorneni"))
+            if (id == QLatin1String("graficke_znazorneni")) {
                 o[QStringLiteral("labelOffsets")] = QJsonObject{{"pt:1", QJsonArray{2.5, -1.0}}};
+                QJsonObject view = o.value(QStringLiteral("view")).toObject();
+                view[QStringLiteral("scale")] = 500;
+                view[QStringLiteral("offsetX")] = 12.5;
+                o[QStringLiteral("view")] = view;
+                o[QStringLiteral("width")] = 150.0;
+                o[QStringLiteral("height")] = 120.0;
+                o[QStringLiteral("viewEdited")] = true;
+            }
             objs.append(o);
         }
         edited[QStringLiteral("objects")] = objs;
@@ -306,6 +314,12 @@ int main(int argc, char *argv[])
                                    .value(QStringLiteral("labelOffsets")).toObject().value(QStringLiteral("pt:1")).toArray();
         check(off.size() == 2 && off.at(0).toDouble() == 2.5 && off.at(1).toDouble() == -1.0,
               QStringLiteral("re-export keeps moved labels of the drawing"));
+        const QJsonObject gze = objectById(eo, QStringLiteral("graficke_znazorneni"));
+        const QJsonObject ve = gze.value(QStringLiteral("view")).toObject();
+        check(ve.value(QStringLiteral("scale")).toInt() == 500 && ve.value(QStringLiteral("offsetX")).toDouble() == 12.5
+                  && gze.value(QStringLiteral("width")).toDouble() == 150.0 && gze.value(QStringLiteral("height")).toDouble() == 120.0
+                  && ve.contains(QStringLiteral("extent")) && ve.value(QStringLiteral("scales")).toArray().size() > 0,
+              QStringLiteral("re-export keeps the scale and window of the drawing"));
     }
 
     out << (failures == 0 ? "\nAll checks passed.\n" : QStringLiteral("\n%1 check(s) failed.\n").arg(failures));

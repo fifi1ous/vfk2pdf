@@ -24,7 +24,7 @@
 // nastavil. Zamčené objekty s "anchor" (popisové pole) se umístí ke
 // svému rohu stránky podle jejího formátu.
 // Převezmou se i úpravy z editoru: posunuté popisky grafického znázornění
-// ("labelOffsets") a hodnoty polí označené "edited": true (mají přednost
+// ("labelOffsets"), jeho měřítko a okno ("viewEdited") a hodnoty polí označené "edited": true (mají přednost
 // před hodnotami z VFK i z parametru `values`).
 //
 // Starší soubory s jedním "sheet" místo "pages" se načtou jako jedna stránka.
