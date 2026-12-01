@@ -20,9 +20,22 @@ layout.json, every object has `page` = index from 0). In the *Layout* tab:
   corner of the page when its format changes (popisové pole: bottom right, 15 mm margin).
 - A red frame = the object overlaps another one on the same page or leaves its page.
 
+## Labels of the drawing
+
+Select the grafické znázornění (click it), then drag a point number, a distance, a parcel number or
+a separate map sign; a map sign above a parcel number moves with the number. Double-click a label to
+put it back, *Reset all labels* in the side panel resets them all. Stored in the Drawing object as
+`labelOffsets: { key: [dx, dy] }` (mm on the sheet, y down) with stable keys:
+`pt:<číslo bodu>`, `len:<id čáry>:<úsek>`, `txt:<stav>:<text>`, `sym:<zdroj>:<druh>:<Y>:<X>`.
+
+## Fields
+
+All fields of the popisové pole are in the side panel; clicking a field on the sheet jumps to its
+input. A typed value is stored with `"edited": true` and wins over the value from the VFK.
+
 *Save layout.json* writes it back – in Chrome/Edge straight into the opened file, otherwise as a
-download that replaces the original. The C++ export keeps the pages and the positions / pages
-of the unlocked objects when it writes the same layout.json again. Older files with one
+download that replaces the original. The C++ export keeps the pages, the positions / pages of the
+unlocked objects, the moved labels and the edited fields when it writes the same layout.json again. Older files with one
 `sheet` instead of `pages` still load (as one page).
 
 ## Test run

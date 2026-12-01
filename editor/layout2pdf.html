@@ -58,7 +58,23 @@
   .obj.movable:hover .frame { border-color: #8fb3dc; }
   .obj.sel .frame { border: 1.5px solid var(--accent); }
   .obj.dragging { cursor: grabbing; }
-  .obj.locked { cursor: not-allowed; }
+  .obj.locked { cursor: default; }
+  /* popisky grafického znázornění – posouvají se, když je kresba vybraná */
+  .obj .lbl { position: absolute; display: none; cursor: move; border: 1px dashed transparent; border-radius: 2px; touch-action: none; }
+  .obj.sel .lbl { display: block; }
+  .obj.sel .lbl:hover, .obj .lbl.dragging { border-color: #1f5fa8; background: rgba(31,95,168,.08); }
+  .obj .lbl.moved { border-color: rgba(31,95,168,.45); }
+  .obj .lbl.dragging { background: rgba(31,95,168,.18); }
+  /* pole popisového pole – kliknutím se vyplní */
+  .obj .fld { position: absolute; cursor: text; border: 1px dashed transparent; }
+  .obj .fld:hover, .obj .fld.focus { border-color: #2e8540; background: rgba(46,133,64,.08); }
+  #fields .group { font-weight: 600; margin: 10px 0 4px; font-size: 12px; }
+  #fields label { display: block; margin: 6px 0; font-size: 12px; color: var(--muted); }
+  #fields input, #fields textarea { display: block; width: 100%; margin-top: 2px; font: 13px/1.35 system-ui, "Segoe UI", sans-serif;
+    padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--fg); resize: vertical; }
+  #fields input:focus, #fields textarea:focus { outline: 2px solid #2e8540; border-color: transparent; }
+  #fields .edited { color: #2e8540; font-size: 11px; margin-left: 4px; }
+  #labelsBox button { padding: 3px 10px; font-size: 12px; }
   .obj .tag { position: absolute; left: 0; top: -20px; font-size: 11px; background: var(--accent); color: #fff;
               padding: 1px 6px; border-radius: 3px; white-space: nowrap; display: none; pointer-events: none; }
   .obj.sel .tag, .obj.dragging .tag { display: block; }
@@ -84,6 +100,18 @@
   <p class="hint">Drag an object – also onto another page – or pick its page and type x / y (mm from the top left
     corner of the page). Arrow keys move the selected object by 0.1 mm, with Shift by 1 mm.
     🔒 = locked in the design (popisové pole): it stays in its corner of the page when the format changes.</p>
+
+  <div id="labelsBox" hidden>
+    <h2>Labels of the drawing</h2>
+    <p class="hint">With the grafické znázornění selected, drag a point number, a distance, a parcel number or a map
+      sign. Double-click a label to put it back. <span id="labelsInfo"></span></p>
+    <button id="btnResetLabels">Reset all labels</button>
+  </div>
+
+  <h2>Fields</h2>
+  <div id="fields"><p class="hint">No layout loaded.</p></div>
+  <p class="hint">Click a field on the sheet to fill it in. Values typed here are kept when the C++ export
+    writes the same layout.json again (they win over the values from the VFK).</p>
 
   <h2>Options</h2>
   <label><input type="checkbox" id="optEmpty" checked> Show empty fields as <code>{key}</code></label>
@@ -333,13 +361,15 @@
       el.innerHTML = `<canvas></canvas><div class="frame"></div><div class="tag"></div>`;
       el.title = obj.locked ? obj.id + " – locked in the design" : obj.id + " – drag to move (also onto another page)";
       root.appendChild(el);
-      views.set(obj.id, { el, w: r.width, h: r.height, bytes: r.bytes });
+      views.set(obj.id, { el, w: r.width, h: r.height, bytes: r.bytes, labels: r.labels || [] });
       if (!obj.locked) attachDrag(el, obj);
       el.addEventListener("pointerdown", () => select(obj.id));
     }
     await applyZoom();
     if (gen !== renderGen) return;
     showObjects();
+    buildFieldForm();
+    showLabelsInfo();
     status(`${views.size} object(s) on ${layout.pages.length} page(s) – drag the unlocked ones, then “Save layout.json”.` +
            (skipped.length ? " Skipped (unknown type): " + skipped.join(", ") : ""));
   }
@@ -348,18 +378,177 @@
     const z = $("zoom").value;
     pxPerMm = z === "fit" ? fitZoom() : parseFloat(z);
     buildPages();
-    const dpr = window.devicePixelRatio || 1;
     for (const [id, v] of views) {
       placeView(id);
-      const canvas = v.el.querySelector("canvas");
-      const pdf = await PDFJS.getDocument({ data: v.bytes.slice(), isEvalSupported: false }).promise;
-      const page = await pdf.getPage(1);
-      const vp = page.getViewport({ scale: (pxPerMm * dpr) / Layout2Pdf.MM });
-      canvas.width = Math.ceil(vp.width);
-      canvas.height = Math.ceil(vp.height);
-      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
-      pdf.destroy();
+      await rasterize(v);
+      buildOverlays(id);
     }
+  }
+
+  // object PDF -> its canvas at the current zoom (into a new canvas, swapped when done – no flicker)
+  async function rasterize(v) {
+    const dpr = window.devicePixelRatio || 1;
+    const old = v.el.querySelector("canvas");
+    const canvas = document.createElement("canvas");
+    const pdf = await PDFJS.getDocument({ data: v.bytes.slice(), isEvalSupported: false }).promise;
+    const page = await pdf.getPage(1);
+    const vp = page.getViewport({ scale: (pxPerMm * dpr) / Layout2Pdf.MM });
+    canvas.width = Math.ceil(vp.width);
+    canvas.height = Math.ceil(vp.height);
+    await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    pdf.destroy();
+    old.replaceWith(canvas);
+  }
+
+  // one object drawn again after a change of its content (moved label, filled field)
+  const rerenderQueue = new Map();
+  function rerender(id, delay) {
+    clearTimeout(rerenderQueue.get(id));
+    rerenderQueue.set(id, setTimeout(async () => {
+      const v = views.get(id), o = objById(id);
+      if (!v || !o) return;
+      const r = await Layout2Pdf.renderObject(o, await renderOpts());
+      if (!r) return;
+      Object.assign(v, { bytes: r.bytes, labels: r.labels || [], w: r.width, h: r.height });
+      placeView(id);
+      await rasterize(v);
+      buildOverlays(id);
+      showLabelsInfo();
+    }, delay || 0));
+  }
+
+  // ------------------------------------------------------------------ labels and fields on the sheet
+  function buildOverlays(id) {
+    const v = views.get(id), o = objById(id);
+    v.el.querySelectorAll(".lbl, .fld").forEach((e) => e.remove());
+    const box = (e, b) => Object.assign(e.style, {
+      left: (BLEED + b.x) * pxPerMm + "px", top: (BLEED + b.y) * pxPerMm + "px",
+      width: b.w * pxPerMm + "px", height: b.h * pxPerMm + "px",
+    });
+    for (const l of v.labels) {
+      const e = document.createElement("div");
+      e.className = "lbl" + (l.moved ? " moved" : "");
+      e.title = `${l.text} – drag to move, double-click to reset`;
+      box(e, l);
+      attachLabelDrag(e, o, l);
+      v.el.appendChild(e);
+    }
+    for (const f of o.fields || []) {
+      const e = document.createElement("div");
+      e.className = "fld";
+      e.dataset.key = f.key;
+      e.title = `${f.key} – click to fill in`;
+      box(e, f);
+      e.addEventListener("pointerdown", (ev) => { ev.stopPropagation(); select(o.id); });
+      e.addEventListener("click", () => focusField(o.id, f.key));
+      v.el.appendChild(e);
+    }
+  }
+
+  function attachLabelDrag(e, o, l) {
+    let start = null;
+    e.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.stopPropagation();            // the label moves, not the whole drawing
+      ev.preventDefault();
+      e.setPointerCapture(ev.pointerId);
+      start = { px: ev.clientX, py: ev.clientY, left: e.offsetLeft, top: e.offsetTop };
+      e.classList.add("dragging");
+    });
+    e.addEventListener("pointermove", (ev) => {
+      if (!start) return;
+      e.style.left = start.left + ev.clientX - start.px + "px";
+      e.style.top = start.top + ev.clientY - start.py + "px";
+    });
+    const end = (ev) => {
+      if (!start) return;
+      const dx = (ev.clientX - start.px) / pxPerMm, dy = (ev.clientY - start.py) / pxPerMm;
+      start = null;
+      e.classList.remove("dragging");
+      if (Math.hypot(dx, dy) < 0.1) return;
+      const offs = o.labelOffsets || (o.labelOffsets = {});
+      const cur = offs[l.key] || [0, 0];
+      offs[l.key] = [r1(cur[0] + dx), r1(cur[1] + dy)];
+      setDirty(true);
+      rerender(o.id);
+    };
+    e.addEventListener("pointerup", end);
+    e.addEventListener("pointercancel", end);
+    e.addEventListener("dblclick", (ev) => {
+      ev.stopPropagation();
+      if (!o.labelOffsets || !o.labelOffsets[l.key]) return;
+      delete o.labelOffsets[l.key];
+      if (!Object.keys(o.labelOffsets).length) delete o.labelOffsets;
+      setDirty(true);
+      rerender(o.id);
+    });
+  }
+
+  function showLabelsInfo() {
+    const o = selectedId && objById(selectedId);
+    const v = o && views.get(o.id);
+    const has = !!(v && v.labels.length);
+    $("labelsBox").hidden = !has;
+    if (!has) return;
+    const moved = Object.keys(o.labelOffsets || {}).length;
+    $("labelsInfo").textContent = `${v.labels.length} labels, ${moved} moved.`;
+    $("btnResetLabels").disabled = moved === 0;
+  }
+
+  // ------------------------------------------------------------------ field form
+  const FIELD_NAMES = {
+    ucel: "Účel (GEOMETRICKÝ PLÁN pro …)", vyhotovitel: "Vyhotovitel", cislo_planu: "Číslo plánu",
+    okres: "Okres", obec: "Obec", katastralni_uzemi: "Katastrální území", mapovy_list: "Mapový list",
+    overil_jmeno: "Ověřil – jméno, příjmení", overil_cislo_rejstriku: "Ověřil – číslo položky rejstříku",
+    overil_dne: "Ověřil – dne", overil_cislo: "Ověřil – číslo",
+    stejnopis_jmeno: "Stejnopis – jméno, příjmení", stejnopis_cislo_rejstriku: "Stejnopis – číslo položky rejstříku",
+    stejnopis_dne: "Stejnopis – dne", stejnopis_cislo: "Stejnopis – číslo",
+  };
+  const fieldName = (k) => FIELD_NAMES[k] || k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  function buildFieldForm() {
+    const box = $("fields");
+    box.innerHTML = "";
+    const blocks = layout.objects.filter((o) => (o.fields || []).length);
+    if (!blocks.length) { box.innerHTML = '<p class="hint">The layout has no fields.</p>'; return; }
+    for (const o of blocks) {
+      if (blocks.length > 1) box.insertAdjacentHTML("beforeend", `<div class="group">${esc(o.id)}</div>`);
+      for (const f of o.fields) {
+        const lab = document.createElement("label");
+        const multi = f.h >= 10;                       // vyšší políčko (účel, vyhotovitel) = víc řádků
+        const inp = document.createElement(multi ? "textarea" : "input");
+        if (multi) inp.rows = 2;
+        inp.value = f.value || "";
+        inp.dataset.field = o.id + "|" + f.key;
+        inp.placeholder = "empty";
+        lab.textContent = fieldName(f.key);
+        const mark = document.createElement("span");
+        mark.className = "edited";
+        mark.textContent = f.edited ? "edited" : "";
+        lab.appendChild(mark);
+        lab.appendChild(inp);
+        inp.addEventListener("input", () => {
+          f.value = inp.value;
+          f.edited = true;
+          mark.textContent = "edited";
+          setDirty(true);
+          rerender(o.id, 250);
+        });
+        inp.addEventListener("focus", () => highlightField(o.id, f.key, true));
+        inp.addEventListener("blur", () => highlightField(o.id, f.key, false));
+        box.appendChild(lab);
+      }
+    }
+  }
+  function focusField(id, key) {
+    const inp = document.querySelector(`#fields [data-field="${CSS.escape(id + "|" + key)}"]`);
+    if (!inp) return;
+    inp.scrollIntoView({ behavior: "smooth", block: "center" });
+    inp.focus({ preventScroll: true });
+  }
+  function highlightField(id, key, on) {
+    const v = views.get(id);
+    const e = v && v.el.querySelector(`.fld[data-key="${CSS.escape(key)}"]`);
+    if (e) e.classList.toggle("focus", on);
   }
 
   // DOM position of an object: its sheet + layout x/y (the canvas has BLEED around the object)
@@ -454,6 +643,7 @@
     selectedId = id;
     for (const [vid, v] of views) v.el.classList.toggle("sel", vid === id);
     document.querySelectorAll("#objects tr[data-id]").forEach((tr) => tr.classList.toggle("sel", tr.dataset.id === id));
+    showLabelsInfo();
   }
 
   // ------------------------------------------------------------------ object table
@@ -569,6 +759,13 @@
   ["optEmpty", "fontRegular", "fontBold"].forEach((id) => $(id).addEventListener("change", () => layout && buildSheet()));
   ["optBoxes", "optEmbed"].forEach((id) => $(id).addEventListener("change", () => !$("pdfView").hidden && showPdfTab()));
   $("btnSave").addEventListener("click", saveLayout);
+  $("btnResetLabels").addEventListener("click", () => {
+    const o = selectedId && objById(selectedId);
+    if (!o || !o.labelOffsets) return;
+    delete o.labelOffsets;
+    setDirty(true);
+    rerender(o.id);
+  });
   $("btnPdf").addEventListener("click", async () => {
     try {
       const a = document.createElement("a");

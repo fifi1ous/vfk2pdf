@@ -270,6 +270,49 @@ QHash<QString, PrevState> previousPositions(const QJsonObject &previous)
     return out;
 }
 
+// Úpravy z editoru, které opakovaný export převezme z předchozího layout.json
+// (objekty se párují podle "id"):
+//   - "labelOffsets" – posunuté popisky grafického znázornění (klíč -> [dx, dy] mm)
+//   - pole s "edited": true – hodnota vyplněná / opravená v editoru; má přednost
+//     před hodnotou z VFK i z parametru `values`
+void keepUserEdits(QJsonArray &objects, const QJsonObject &previous)
+{
+    QHash<QString, QJsonObject> prev;
+    for (const QJsonValue &v : previous.value(QStringLiteral("objects")).toArray())
+        prev.insert(v.toObject().value(QStringLiteral("id")).toString(), v.toObject());
+
+    for (qsizetype i = 0; i < objects.size(); ++i) {
+        QJsonObject o = objects.at(i).toObject();
+        const QJsonObject p = prev.value(o.value(QStringLiteral("id")).toString());
+        if (p.isEmpty())
+            continue;
+
+        const QJsonObject offsets = p.value(QStringLiteral("labelOffsets")).toObject();
+        if (!offsets.isEmpty())
+            o[QStringLiteral("labelOffsets")] = offsets;
+
+        QHash<QString, QString> edited;
+        for (const QJsonValue &f : p.value(QStringLiteral("fields")).toArray())
+            if (f.toObject().value(QStringLiteral("edited")).toBool())
+                edited.insert(f.toObject().value(QStringLiteral("key")).toString(),
+                              f.toObject().value(QStringLiteral("value")).toString());
+        if (!edited.isEmpty()) {
+            QJsonArray fields = o.value(QStringLiteral("fields")).toArray();
+            for (qsizetype k = 0; k < fields.size(); ++k) {
+                QJsonObject f = fields.at(k).toObject();
+                const QString key = f.value(QStringLiteral("key")).toString();
+                if (edited.contains(key)) {
+                    f[QStringLiteral("value")] = edited.value(key);
+                    f[QStringLiteral("edited")] = true;
+                    fields[k] = f;
+                }
+            }
+            o[QStringLiteral("fields")] = fields;
+        }
+        objects[i] = o;
+    }
+}
+
 LayoutSheet sheetFromJson(const QJsonObject &o, double margin)
 {
     LayoutSheet s = LayoutSheet::paper(o.value(QStringLiteral("format")).toString(QStringLiteral("A4")),
@@ -457,6 +500,8 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         o[QStringLiteral("page")] = pos.page;
         objects.append(o);
     }
+
+    keepUserEdits(objects, previous);
 
     QJsonArray pagesJson;
     for (const LayoutSheet &p : pages)

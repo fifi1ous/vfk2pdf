@@ -265,6 +265,49 @@ int main(int argc, char *argv[])
               QStringLiteral("old 'sheet' layout -> 1 page, page index clamped"));
     }
 
+    // ---- úpravy z editoru: vyplněné pole a posunutý popisek se při novém exportu zachovají
+    {
+        QJsonObject edited = root;
+        QJsonArray objs;
+        for (const QJsonValue &v : objects) {
+            QJsonObject o = v.toObject();
+            const QString id = o.value(QStringLiteral("id")).toString();
+            if (id == QLatin1String("popis_pole")) {
+                QJsonArray fields = o.value(QStringLiteral("fields")).toArray();
+                for (qsizetype k = 0; k < fields.size(); ++k) {
+                    QJsonObject f = fields.at(k).toObject();
+                    const QString key = f.value(QStringLiteral("key")).toString();
+                    if (key == QLatin1String("obec") || key == QLatin1String("vyhotovitel")) {
+                        f[QStringLiteral("value")] = key == QLatin1String("obec") ? QStringLiteral("Praha")
+                                                                                  : QStringLiteral("Ing. Jan Novák");
+                        f[QStringLiteral("edited")] = true;
+                    }
+                    if (key == QLatin1String("okres"))
+                        f[QStringLiteral("value")] = QStringLiteral("not edited");   // bez "edited" → zahodí se
+                    fields[k] = f;
+                }
+                o[QStringLiteral("fields")] = fields;
+            }
+            if (id == QLatin1String("graficke_znazorneni"))
+                o[QStringLiteral("labelOffsets")] = QJsonObject{{"pt:1", QJsonArray{2.5, -1.0}}};
+            objs.append(o);
+        }
+        edited[QStringLiteral("objects")] = objs;
+        const QJsonArray eo = LayoutExporter::build(ProcessVFK::getData(), values, edited)
+                                  .value(QStringLiteral("objects")).toArray();
+        QHash<QString, QString> fv;
+        for (const QJsonValue &f : objectById(eo, QStringLiteral("popis_pole")).value(QStringLiteral("fields")).toArray())
+            fv.insert(f.toObject().value(QStringLiteral("key")).toString(), f.toObject().value(QStringLiteral("value")).toString());
+        check(fv.value(QStringLiteral("obec")) == QStringLiteral("Praha"), QStringLiteral("re-export keeps a field filled in the editor"));
+        check(fv.value(QStringLiteral("vyhotovitel")) == QStringLiteral("Ing. Jan Novák"),
+              QStringLiteral("edited field wins over the VFK value"));
+        check(fv.value(QStringLiteral("okres")).isEmpty(), QStringLiteral("field without 'edited' comes from VFK again"));
+        const QJsonArray off = objectById(eo, QStringLiteral("graficke_znazorneni"))
+                                   .value(QStringLiteral("labelOffsets")).toObject().value(QStringLiteral("pt:1")).toArray();
+        check(off.size() == 2 && off.at(0).toDouble() == 2.5 && off.at(1).toDouble() == -1.0,
+              QStringLiteral("re-export keeps moved labels of the drawing"));
+    }
+
     out << (failures == 0 ? "\nAll checks passed.\n" : QStringLiteral("\n%1 check(s) failed.\n").arg(failures));
     out << "Open " << jsonPath << " in editor/layout2pdf.html to create the PDF.\n";
     return failures == 0 ? 0 : 1;

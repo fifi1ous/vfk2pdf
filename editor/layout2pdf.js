@@ -369,6 +369,30 @@
           }
         }
 
+        // ---- popisky, které jde v editoru posunout (čísla bodů, délky, parcelní čísla, značky)
+        // obj.labelOffsets = { klíč: [dx, dy] } v mm na listu (x doprava, y dolů), klíč je stálý:
+        //   pt:<číslo bodu>, len:<id čáry>:<úsek>, txt:<stav>:<text>, sym:<zdroj>:<druh>:<Y>:<X>
+        // (stejný klíč podruhé dostane "#2", "#3", …)
+        const offsets = obj.labelOffsets || {};
+        const seen = {};
+        const uniqueKey = (k) => { seen[k] = (seen[k] || 0) + 1; return seen[k] > 1 ? k + "#" + seen[k] : k; };
+        const shift = (key) => {
+          const o = offsets[key];
+          return o ? { x: o[0] * MM, y: -o[1] * MM } : { x: 0, y: 0 };
+        };
+        // obálka popisku pro editor, v mm objektu (počátek vlevo nahoře, osa y dolů)
+        const report = (key, kind, text, corners) => {
+          if (!ctx.labels) return;
+          const xs = corners.map((c) => c.x), ys = corners.map((c) => c.y);
+          const pad = 0.3;
+          ctx.labels.push({
+            key, kind, text, moved: !!offsets[key],
+            x: Math.min(...xs) / MM - BLEED - pad, y: ctx.H - Math.max(...ys) / MM - BLEED - pad,
+            w: (Math.max(...xs) - Math.min(...xs)) / MM + 2 * pad,
+            h: (Math.max(...ys) - Math.min(...ys)) / MM + 2 * pad,
+          });
+        };
+
         // ---- text otočený o úhel (rad, proti směru hod. ručiček), zarovnaný na střed
         const capH = (size) => size * 0.66;
         function centeredText(text, at, angle, size, color) {
@@ -376,7 +400,8 @@
           const u = { x: Math.cos(angle), y: Math.sin(angle) }, n = { x: -u.y, y: u.x };
           const start = sub(sub(at, mul(u, w / 2)), mul(n, capH(size) / 2));
           page.drawText(text, { x: start.x, y: start.y, size, font, color, rotate: degrees((angle * 180) / Math.PI) });
-          return { u, w };
+          const h = capH(size);
+          return { u, w, corners: [start, add(start, mul(u, w)), add(start, mul(n, h)), add(add(start, mul(u, w)), mul(n, h))] };
         }
 
         // ---- délky úseků nových hranic (bod 17.11), čitelně zdola nebo zprava
@@ -390,9 +415,11 @@
             if (angle > Math.PI / 2 + 1e-6) angle -= Math.PI;
             else if (angle <= -Math.PI / 2 + 1e-6) angle += Math.PI;
             const n = { x: -Math.sin(angle), y: Math.cos(angle) };
-            const at = add(mul(add(a, b), 0.5), mul(n, lOff + capH(lSize) / 2));
-            centeredText(st.lengthsInParentheses ? "(" + txt + ")" : txt, at, angle, lSize,
-              st.redLengths ? RED : BLACK);
+            const key = uniqueKey("len:" + l.id + ":" + i);
+            const at = add(add(mul(add(a, b), 0.5), mul(n, lOff + capH(lSize) / 2)), shift(key));
+            const label = st.lengthsInParentheses ? "(" + txt + ")" : txt;
+            const t = centeredText(label, at, angle, lSize, st.redLengths ? RED : BLACK);
+            report(key, "length", label, t.corners);
           });
         }
 
@@ -400,10 +427,12 @@
         const pSize = st.parcelLabelSize || 10;
         const textTops = [];   // horní okraj číslic každého parcelního čísla (pro značky nad ním)
         for (const t of obj.texts || []) {
-          { const a = P(t.y, t.x); textTops.push({ x: a.x, y: a.y + capH(pSize) / 2 }); }
-          const at = P(t.y, t.x);
+          const key = uniqueKey("txt:" + (t.state || "") + ":" + t.text);
+          const at = add(P(t.y, t.x), shift(key));          // značka nad číslem se posune s ním
+          textTops.push({ x: at.x, y: at.y + capH(pSize) / 2 });
           const angle = st.parcelLabelsHorizontal === false ? ((t.angle || 0) * Math.PI) / 200 : 0;
-          const { u, w } = centeredText(t.text, at, angle, pSize, colorOf(t.state));
+          const { u, w, corners } = centeredText(t.text, at, angle, pSize, colorOf(t.state));
+          report(key, "parcel", t.text, corners);
           if (t.state === "cancelled") {
             const half = w / 2 + 0.5 * MM;
             line(sub(at, mul(u, half)), add(at, mul(u, half)), RED, lw);
@@ -440,9 +469,11 @@
           let d = len(s) > 0.2 ? unit(mul(s, -1)) : unit({ x: 1, y: 1 });
           const c = add(at, mul(d, (st.pointSymbols ? r : 0) + plGap));
           const w = font.widthOfTextAtSize(p.cislo, plSize), h = capH(plSize);
-          const x = d.x > 0.35 ? c.x : d.x < -0.35 ? c.x - w : c.x - w / 2;
-          const y = d.y > 0.35 ? c.y : d.y < -0.35 ? c.y - h : c.y - h / 2;
+          const key = uniqueKey("pt:" + p.cislo), off = shift(key);
+          const x = (d.x > 0.35 ? c.x : d.x < -0.35 ? c.x - w : c.x - w / 2) + off.x;
+          const y = (d.y > 0.35 ? c.y : d.y < -0.35 ? c.y - h : c.y - h / 2) + off.y;
           page.drawText(p.cislo, { x, y, size: plSize, font, color });
+          report(key, "point", p.cislo, [{ x, y }, { x: x + w, y: y + h }]);
         }
         // ---- bodové značky (druhy pozemků, stavební objekty): dosavadní černě, nové červeně
         for (const sy of obj.symbols || []) {
@@ -451,8 +482,15 @@
           const angle = sign.rotate ? ((sy.angle || 0) * Math.PI) / 200 : 0;
           // nad parcelním číslem (bod 10.4), jinak na souřadnicích prvku
           const top = sy.aboveText >= 0 ? textTops[sy.aboveText] : null;
-          const at = top ? { x: top.x, y: top.y + (st.signGap != null ? st.signGap : 0.5) * MM } : P(sy.y, sy.x);
+          // značka nad parcelním číslem jde s číslem, samostatná se posouvá sama
+          const key = top ? null : uniqueKey("sym:" + sy.src + ":" + sy.kind + ":" + Math.round(sy.y) + ":" + Math.round(sy.x));
+          const at = top ? { x: top.x, y: top.y + (st.signGap != null ? st.signGap : 0.5) * MM }
+                         : add(P(sy.y, sy.x), shift(key));
           drawSign(page, ctx.PDFLib, sign, at, top ? 0 : angle, colorOf(sy.state));
+          if (key) {
+            const half = 1.8 * MM;
+            report(key, "symbol", sign.name || sy.sign, [{ x: at.x - half, y: at.y - half }, { x: at.x + half, y: at.y + half }]);
+          }
           if (sy.state === "cancelled") {                 // rušená značka se škrtne (bod 17.9)
             const h = 1.5 * MM;
             line({ x: at.x - h, y: at.y - h }, { x: at.x + h, y: at.y + h }, RED, lw);
@@ -533,17 +571,19 @@
     const h = block.height(obj, ctx);
     const H = h + 2 * BLEED;
     const page = doc.addPage([(w + 2 * BLEED) * MM, H * MM]);
-    block.draw({ ...ctx, page, H }, obj);
-    return { page, w, h };
+    const labels = [];                     // posouvatelné popisky (Drawing), pro editor
+    block.draw({ ...ctx, page, H, labels }, obj);
+    return { page, w, h, labels };
   }
 
   // one object alone as a one-page PDF (for the editor preview, rasterised by pdf.js)
-  // -> { bytes, width, height } in mm of the object itself; the page has BLEED around it
+  // -> { bytes, width, height, labels } in mm of the object itself; the page has BLEED around it;
+  //    labels = movable labels of a Drawing: { key, kind, text, moved, x, y, w, h } (mm, y down)
   async function renderObject(obj, opts) {
     const { doc, ctx } = await createDoc(opts);
     const r = drawObjectPage(doc, ctx, obj);
     if (!r) return null;
-    return { bytes: await doc.save(), width: r.w, height: r.h, bleed: BLEED };
+    return { bytes: await doc.save(), width: r.w, height: r.h, bleed: BLEED, labels: r.labels };
   }
 
   async function render(layout, opts) {
