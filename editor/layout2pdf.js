@@ -571,6 +571,22 @@
     return setDrawingScale(obj, obj.view.scale);
   }
 
+  // nové měřítko zvětšením / zmenšením okna: kresba i okno se změní v poměru
+  // staré / nové měřítko, bod okna (fx, fy) ∈ ⟨0, 1⟩ zůstane na listu na místě
+  // (fx = 0, fy = 0 – levý horní roh, tj. při tažení za pravý dolní úchyt)
+  function scaleDrawingWindow(obj, scale, fx, fy) {
+    const v = obj.view, f = v.scale / scale;
+    const ox = v.offsetX != null ? v.offsetX : v.offset, oy = v.offsetY != null ? v.offsetY : v.offset;
+    const w = obj.width * f, h = obj.height * f;
+    obj.x = +(obj.x + fx * (obj.width - w)).toFixed(1);
+    obj.y = +(obj.y + fy * (obj.height - h)).toFixed(1);
+    obj.width = +w.toFixed(2); obj.height = +h.toFixed(2);
+    v.offsetX = +(ox * f).toFixed(2); v.offsetY = +(oy * f).toFixed(2);
+    v.scale = scale;
+    obj.viewEdited = true;
+    return obj;
+  }
+
   // nové okno {x, y, w, h} (mm na listu), kresba na listu zůstane na místě
   function setDrawingWindow(obj, r) {
     const v = obj.view;
@@ -761,5 +777,5 @@
     return await doc.save();
   }
 
-  return { render, renderObject, renderLegend, setDrawingScale, fitDrawingWindow, setDrawingWindow, drawingExtent, lineStyleOf, drawSign, paper, pagesOf, pageOf, PAPER, MM, BLEED, wrap };
+  return { render, renderObject, renderLegend, setDrawingScale, fitDrawingWindow, setDrawingWindow, scaleDrawingWindow, drawingExtent, lineStyleOf, drawSign, paper, pagesOf, pageOf, PAPER, MM, BLEED, wrap };
 });

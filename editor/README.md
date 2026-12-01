@@ -24,8 +24,13 @@ layout.json, every object has `page` = index from 0). In the *Layout* tab:
 
 Select the grafické znázornění: the side panel shows its **scale** – a smaller number (1 : 1000 instead of
 1 : 2000) makes the drawing bigger; the window grows with it and the drawing stays centred where it was.
-The square **handles** on its frame make the window bigger or crop it without changing the scale (the
-drawing keeps its place on the sheet; whatever is outside the window is not drawn). *Fit window* sets the
+The square **handles** on its frame do one of two things (switch *Handles* in the panel, or hold Shift
+for the other one during a drag):
+- *Resize window* – the window gets bigger or is cropped, the scale stays (the drawing keeps its place
+  on the sheet; whatever is outside the window is not drawn);
+- *Scale drawing* – the frame keeps its proportions and the drawing grows or shrinks with it; the scale
+  follows the size, snapped to the standard scales (`view.scales`) unless *Standard scales only* is off.
+  The opposite side / corner of the dragged handle stays in place. *Fit window* sets the
 window back to the whole drawing. Stored as `view.scale`, `view.offsetX/offsetY`, `width`, `height` and
 `viewEdited: true`, which the C++ export keeps.
 

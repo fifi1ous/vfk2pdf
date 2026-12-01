@@ -75,7 +75,8 @@
   #fields input:focus, #fields textarea:focus { outline: 2px solid #2e8540; border-color: transparent; }
   #fields .edited { color: #2e8540; font-size: 11px; margin-left: 4px; }
   #drawingBox button, #drawingBox select { padding: 3px 10px; font-size: 12px; }
-  #drawingBox .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; font-size: 13px; }
+  #drawingBox label.mode { display: inline-flex; gap: 4px; margin: 0; font-size: 12px; color: var(--fg); }
+  #drawingBox .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; font-size: 13px; }
   details.panel { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 4px; }
   details.panel > summary { cursor: pointer; list-style: none; font-size: 12px; text-transform: uppercase; letter-spacing: .05em;
     color: var(--muted); padding: 6px 0; display: flex; align-items: center; gap: 6px; user-select: none; }
@@ -87,7 +88,8 @@
   .obj .rh { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; background: #fff; border: 1.5px solid var(--accent);
     border-radius: 2px; display: none; z-index: 3; touch-action: none; }
   .obj.sel .rh { display: block; }
-  #resizeGhost { position: absolute; border: 1.5px dashed var(--accent); background: rgba(31,95,168,.06); pointer-events: none; z-index: 5; }
+  #resizeGhost { display: flex; align-items: flex-start; justify-content: flex-end; padding: 2px 4px; font-size: 12px; color: var(--accent); font-weight: 600;
+    position: absolute; border: 1.5px dashed var(--accent); background: rgba(31,95,168,.06); pointer-events: none; z-index: 5; }
   .obj .tag { position: absolute; left: 0; top: -20px; font-size: 11px; background: var(--accent); color: #fff;
               padding: 1px 6px; border-radius: 3px; white-space: nowrap; display: none; pointer-events: none; }
   .obj.sel .tag, .obj.dragging .tag { display: block; }
@@ -120,8 +122,14 @@
       <select id="drawScale" title="Scale of the drawing – a smaller number makes it bigger"></select>
       <button id="btnFitWindow" title="Window = the whole drawing at this scale">Fit window</button>
     </div>
-    <p class="hint">Window <span id="windowInfo"></span>. Drag the square handles on its frame to make the window
-      bigger or to crop it – the drawing keeps its scale and place on the sheet.</p>
+    <div class="row">Handles
+      <label class="mode"><input type="radio" name="handleMode" value="window" checked> Resize window</label>
+      <label class="mode"><input type="radio" name="handleMode" value="scale"> Scale drawing</label>
+    </div>
+    <label class="mode" id="snapRow"><input type="checkbox" id="snapScale" checked> Standard scales only</label>
+    <p class="hint">Window <span id="windowInfo"></span>. <b>Resize window</b>: the square handles make the window
+      bigger or crop it, the scale stays. <b>Scale drawing</b>: the handles make the frame and the drawing bigger
+      or smaller together and the scale follows. Hold Shift while dragging for the other mode.</p>
     <p class="hint">Drag a point number, a distance, a parcel number or a map sign to move it; double-click a label
       to put it back. <span id="labelsInfo"></span></p>
     <button id="btnResetLabels">Reset all labels</button>
@@ -542,7 +550,7 @@
         if (ev.button !== 0) return;
         ev.stopPropagation(); ev.preventDefault();
         e.setPointerCapture(ev.pointerId);
-        start = { px: ev.clientX, py: ev.clientY, x: o.x, y: o.y, w: o.width, h: o.height };
+        start = { px: ev.clientX, py: ev.clientY, x: o.x, y: o.y, w: o.width, h: o.height, scale: o.view.scale };
         ghost = document.createElement("div");
         ghost.id = "resizeGhost";
         $("pages").appendChild(ghost);
@@ -557,19 +565,49 @@
         if (dir.includes("n")) y0 = Math.max(0, Math.min(y0 + dy, y1 - MIN));
         if (dir.includes("s")) y1 = Math.min(p.height, Math.max(y1 + dy, y0 + MIN));
         rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+
+        // "Scale drawing" (or Shift with "Resize window"): frame keeps its proportions, scale follows
+        const scaleMode = (document.querySelector('input[name="handleMode"]:checked').value === "scale") !== ev.shiftKey;
+        if (scaleMode) {
+          const ddx = (ev.clientX - start.px) / pxPerMm, ddy = (ev.clientY - start.py) / pxPerMm;
+          const gw = dir.includes("e") ? ddx : dir.includes("w") ? -ddx : null;
+          const gh = dir.includes("s") ? ddy : dir.includes("n") ? -ddy : null;
+          // factor from the dragged side; on a corner the bigger change wins
+          const fw = gw == null ? null : (start.w + gw) / start.w, fh = gh == null ? null : (start.h + gh) / start.h;
+          let f = fw == null ? fh : fh == null ? fw : (Math.abs(fw - 1) > Math.abs(fh - 1) ? fw : fh);
+          f = Math.max(f, MIN / Math.min(start.w, start.h));
+          let scale = start.scale / f;
+          if ($("snapScale").checked) {
+            const list = o.view.scales && o.view.scales.length ? o.view.scales : DEFAULT_SCALES;
+            scale = list.reduce((a, b) => (Math.abs(Math.log(b / scale)) < Math.abs(Math.log(a / scale)) ? b : a));
+          } else scale = Math.max(1, Math.round(scale));
+          f = start.scale / scale;
+          // fixed point = the opposite side / corner of the dragged handle
+          const ax = dir.includes("e") ? 0 : dir.includes("w") ? 1 : 0.5;
+          const ay = dir.includes("s") ? 0 : dir.includes("n") ? 1 : 0.5;
+          const w = start.w * f, h = start.h * f;
+          rect = { x: start.x + ax * (start.w - w), y: start.y + ay * (start.h - h), w, h, scale, ax, ay };
+        }
         const sheet = sheetEls[o.page];
         Object.assign(ghost.style, {
           left: sheet.offsetLeft + rect.x * pxPerMm + "px", top: sheet.offsetTop + rect.y * pxPerMm + "px",
           width: rect.w * pxPerMm + "px", height: rect.h * pxPerMm + "px",
         });
-        $("windowInfo").textContent = `${rect.w.toFixed(1)} × ${rect.h.toFixed(1)} mm`;
+        $("windowInfo").textContent = `${rect.w.toFixed(1)} × ${rect.h.toFixed(1)} mm` +
+          (rect.scale ? `, scale 1 : ${rect.scale}` : "");
+        ghost.textContent = rect.scale ? `1 : ${rect.scale}` : "";
       });
       const end = () => {
         if (!start) return;
         start = null;
         ghost.remove();
         if (!rect) return;
-        Layout2Pdf.setDrawingWindow(o, rect);
+        if (rect.scale) {
+          if (rect.scale !== o.view.scale) {
+            Layout2Pdf.scaleDrawingWindow(o, rect.scale, rect.ax, rect.ay);
+            status(`Scale of ${o.id}: 1 : ${o.view.scale}, window ${o.width.toFixed(1)} × ${o.height.toFixed(1)} mm.`);
+          }
+        } else Layout2Pdf.setDrawingWindow(o, rect);
         rect = null;
         setDirty(true);
         rerender(o.id);
