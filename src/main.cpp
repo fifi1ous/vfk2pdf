@@ -268,7 +268,7 @@ int main(int argc, char *argv[])
     // nesrovnalosti kresby a výkazu → mistake.txt vedle layout.json
     // (bez nesrovnalostí nebo s prázdným výkazem se nic nezapisuje a starý
     // mistake.txt se smaže, aby nemátl)
-    const QString mistakePath = QFileInfo(layoutPath).absoluteDir().filePath(QStringLiteral("mistake.txt"));
+    const QString mistakePath = QFileInfo(layoutPath).absoluteDir().filePath(QStringLiteral("mistakes.txt"));
     const QStringList mistakes = VfkDrawingBuilder::mistakes(ProcessVFK::getData());
     if (mistakes.isEmpty()) {
         QFile::remove(mistakePath);
