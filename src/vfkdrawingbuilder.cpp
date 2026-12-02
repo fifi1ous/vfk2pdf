@@ -233,6 +233,12 @@ DrawingData VfkDrawingBuilder::build(const VfkData &data, QChar decimalSeparator
         for (const RawVertex &v : verts)
             line.vertices.push_back({v.y, v.x, v.bpId});
 
+        if (line.vertices.size() >= 4) {
+            const DrawVertex &a = line.vertices.front(), &b = line.vertices.back();
+            line.closed = (a.bpId && a.bpId == b.bpId)
+                || (std::abs(a.y - b.y) < 1e-3 && std::abs(a.x - b.x) < 1e-3);
+        }
+
         if (line.vertices.size() < 2 && !line.geom.startsWith(QLatin1String("15"))) {
             out.warnings << QStringLiteral("%1 %2: méně než 2 body").arg(key.source).arg(key.id);
             continue;

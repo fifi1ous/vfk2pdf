@@ -19,11 +19,19 @@
 // Kód čáry = pořadové číslo druhu čáry + na třetím desetinném místě specifikace
 // tloušťky, např. "0.186" = druh 0.18, specifikace 6 (0,70 mm).
 // ---------------------------------------------------------------------------
+// kolmá čárka v opakující se skupině čáry (např. čára 0.05 hranice věcného břemene)
+struct MapLineTick
+{
+    double at     = 0.0;          // poloha od začátku skupiny podél čáry, mm
+    double length = 0.0;          // délka kolmo k čáře, mm (na stranu dle prvku, u 2.28 dovnitř)
+};
+
 struct MapLineType
 {
     QString druh;                 // "0.01" … "0.19"
     QString nazev;
     std::vector<double> dash;     // délky čárek / teček / mezer v mm, prázdné = plná
+    std::vector<MapLineTick> ticks = {};   // kolmé čárky ve skupině (jen některé druhy)
 };
 
 struct MapLineWidth
@@ -89,7 +97,10 @@ struct MapoveZnacky
         { "0.02", QStringLiteral("čára čárkovaná"),   { 1.0, 1.0 } },
         { "0.03", QStringLiteral("čára čárkovaná"),   { 2.0, 1.0 } },
         { "0.04", QStringLiteral("čára čárkovaná"),   { 2.0, 2.0 } },
-        { "0.05", QStringLiteral("čára čárkovaná"),   { 3.0, 1.0 } },
+        // čára 0.05 (hranice rozsahu věcného břemene 2.28): dlouhá čárka, mezera, krátká
+        // čárka s kolmou čárkou 0,7 mm uprostřed, mezera – ověřit rozměry ve výkresu bodu 10.1
+        { "0.05", QStringLiteral("čára čárkovaná s kolmou čárkou"), { 3.0, 1.0, 1.0, 1.0 },
+          { { 4.5, 0.7 } } },
         { "0.07", QStringLiteral("čára čárkovaná"),   { 5.0, 2.0 } },
         { "0.10", QStringLiteral("čára tečkovaná"),   { 0.3, 0.1 } },   // ověřit v PDF (text: "0,3 0,1")
         { "0.12", QStringLiteral("čára střídavá"),    { 1.0, 0.8, 0.3, 0.8 } },

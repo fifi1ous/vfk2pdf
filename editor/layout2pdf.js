@@ -139,11 +139,23 @@
     const lib = mapSigns || {};
     const width = (lib.widths && lib.widths[spec]) || fallbackWidth || 0.18;
     const t = lib.lineTypes && lib.lineTypes[druh];
-    return { width, dash: t && t.dash ? t.dash : [] };
+    return { width, dash: t && t.dash ? t.dash : [], ticks: t && t.ticks ? t.ticks : [] };
   }
 
-  // lomená čára v pt (osa y nahoru) daným stylem; čárkování průběžně přes lomy
-  function strokePolyline(page, PDFLib, pts, color, style) {
+  // orientovaná plocha lomené čáry v pt (osa y nahoru): > 0 = proti směru hodinových ručiček
+  function signedArea(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return a / 2;
+  }
+
+  // lomená čára v pt (osa y nahoru) daným stylem; čárkování průběžně přes lomy.
+  // style.ticks = kolmé čárky ve skupině čárkování ({at, length} v mm), side: +1 vlevo
+  // od směru čáry, −1 vpravo (u uzavřené čáry 2.28 dovnitř obvodu)
+  function strokePolyline(page, PDFLib, pts, color, style, side) {
     if (pts.length < 2) return;
     const H = page.getHeight();
     const d = pts.map((p, i) => (i ? "L" : "M") + p.x.toFixed(3) + " " + (H - p.y).toFixed(3)).join(" ");
@@ -154,6 +166,52 @@
       borderDashArray: style.dash && style.dash.length ? style.dash.map((v) => v * MM) : undefined,
       borderLineCap: style.dash && style.dash.length ? PDFLib.LineCapStyle.Butt : PDFLib.LineCapStyle.Round,
     });
+    const period = (style.dash || []).reduce((a, b) => a + b, 0) * MM;
+    if (!style.ticks || !style.ticks.length || period <= 0) return;
+    const sgn = side < 0 ? -1 : 1;
+    const segs = [];
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], l = Math.hypot(b.x - a.x, b.y - a.y);
+      if (l > 0) { segs.push({ a, b, l, s0: total }); total += l; }
+    }
+    for (const t of style.ticks) {
+      const tl = (t.length || 0) * MM;
+      if (tl <= 0) continue;
+      let si = 0;
+      for (let s = (t.at || 0) * MM; s <= total; s += period) {
+        while (si < segs.length - 1 && s > segs[si].s0 + segs[si].l) si++;
+        const g = segs[si], f = (s - g.s0) / g.l;
+        const ux = (g.b.x - g.a.x) / g.l, uy = (g.b.y - g.a.y) / g.l;
+        const at = { x: g.a.x + (g.b.x - g.a.x) * f, y: g.a.y + (g.b.y - g.a.y) * f };
+        page.drawLine({
+          start: at, end: { x: at.x - uy * tl * sgn, y: at.y + ux * tl * sgn },
+          thickness: style.width * MM, color, lineCap: PDFLib.LineCapStyle.Butt,
+        });
+      }
+    }
+  }
+
+  // šrafa uvnitř uzavřené lomené čáry (pt, osa y nahoru): rovnoběžky po `spacing` pt pod úhlem
+  // `angle` (stupně), oříznuté na obvod
+  function hatchPolygon(page, PDFLib, pts, color, spacing, angle, width) {
+    if (pts.length < 3 || !(spacing > 0)) return;
+    const a = (angle * Math.PI) / 180, u = { x: Math.cos(a), y: Math.sin(a) }, n = { x: -u.y, y: u.x };
+    const proj = (p, v) => p.x * v.x + p.y * v.y;
+    const us = pts.map((p) => proj(p, u)), ns = pts.map((p) => proj(p, n));
+    const u0 = Math.min(...us), u1 = Math.max(...us), n0 = Math.min(...ns), n1 = Math.max(...ns);
+    const ops = PDFLib;
+    page.pushOperators(ops.pushGraphicsState(), ops.moveTo(pts[0].x, pts[0].y),
+      ...pts.slice(1).map((p) => ops.lineTo(p.x, p.y)), ops.closePath(), ops.clip(), ops.endPath());
+    for (let t = Math.ceil(n0 / spacing) * spacing; t <= n1; t += spacing) {
+      const base = { x: n.x * t, y: n.y * t };
+      page.drawLine({
+        start: { x: base.x + u.x * u0, y: base.y + u.y * u0 },
+        end: { x: base.x + u.x * u1, y: base.y + u.y * u1 },
+        thickness: width, color, lineCap: PDFLib.LineCapStyle.Butt,
+      });
+    }
+    page.pushOperators(ops.popGraphicsState());
   }
 
   // bodová značka: prvky v mm (osa y nahoru), vztažný bod `at` v pt, natočení v rad
@@ -342,15 +400,30 @@
           if (l.state === "new")
             for (let i = 1; i < l.path.length; i++) newSegs.add(segKey(l.path[i - 1], l.path[i]));
 
-        // ---- čáry: rušené a dosavadní černě, nové červeně navrch
+        // ---- věcné břemeno (ZVB): uzavřený obvod červeně vyšrafovaný, pod ostatní kresbou
+        const zvb = st.zvb || {};
+        const isZvb = (l) => l.src === "ZVB" && l.state !== "cancelled";
+        const lineColor = (l) => (l.state === "new" || (isZvb(l) && zvb.red !== false) ? RED : BLACK);
+        if (zvb.hatch !== false)
+          for (const l of lines) {
+            if (!isZvb(l) || !l.closed || l.path.length < 4) continue;
+            hatchPolygon(page, ctx.PDFLib, l.path.slice(0, -1), lineColor(l),
+              (zvb.hatchSpacing || 1) * MM, zvb.hatchAngle != null ? zvb.hatchAngle : 45,
+              (zvb.hatchWidth || 0.13) * MM);
+          }
+
+        // ---- čáry: rušené a dosavadní černě, nové (a věcná břemena) červeně navrch
         const order = { cancelled: 0, existing: 1, new: 2 };
+        const rank = (l) => (order[l.state] || 0) + (isZvb(l) ? 3 : 0);
         const mapSigns = ctx.styles && ctx.styles.mapSigns;
-        for (const l of [...lines].sort((a, b) => (order[a.state] || 0) - (order[b.state] || 0))) {
-          const c = l.state === "new" ? RED : BLACK;
-          // kód čáry: u prvku (např. hranice k. ú.), jinak tenká plná 0.012 (bod 17.8)
+        for (const l of [...lines].sort((a, b) => rank(a) - rank(b))) {
+          const c = lineColor(l);
+          // kód čáry: u prvku (např. hranice k. ú., VB 2.28), jinak tenká plná 0.012 (bod 17.8)
           const b = l.sign && mapSigns && mapSigns.boundaries && mapSigns.boundaries[l.sign];
           const code = l.lineCode || (b && b.lineCode) || st.lineCode || "0.012";
-          strokePolyline(page, ctx.PDFLib, l.path, c, lineStyleOf(mapSigns, code, st.lineWidth));
+          // kolmé čárky (čára 0.05) dovnitř uzavřeného obvodu, u otevřené čáry vlevo
+          const side = l.closed && signedArea(l.path) < 0 ? -1 : 1;
+          strokePolyline(page, ctx.PDFLib, l.path, c, lineStyleOf(mapSigns, code, st.lineWidth), side);
         }
 
         // ---- škrtnutí rušených čar: dvě krátké červené čárky kolmo uprostřed úseku

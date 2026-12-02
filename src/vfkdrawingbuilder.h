@@ -39,6 +39,7 @@ struct DrawLine
     DrawState state = DrawState::Existing;
     QString   geom = QStringLiteral("4");   // PARAMETRY_SPOJENI: 3, 4, 11, 15, 15 r, 16
     std::vector<DrawVertex> vertices;
+    bool      closed = false;        // první bod = poslední (uzavřený obvod, např. rozsah VB)
     QStringList lengths;             // jen nové čáry: délka každého úseku ("17,52")
 };
 
