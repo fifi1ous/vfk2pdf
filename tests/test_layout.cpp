@@ -132,6 +132,22 @@ int main(int argc, char *argv[])
             lengthsOk = false;
     }
     check(newLines > 0, QStringLiteral("drawing has %1 new (red) lines").arg(newLines));
+
+    // věcné břemeno: čára ZVB nese značku 2.28 (čára 0.051) a uzavřený obvod se šrafuje
+    {
+        int zvb = 0, zvbOk = 0;
+        for (const QJsonValue &v : gz.value(QStringLiteral("lines")).toArray()) {
+            const QJsonObject l = v.toObject();
+            if (l.value(QStringLiteral("src")).toString() != QLatin1String("ZVB"))
+                continue;
+            ++zvb;
+            if (l.value(QStringLiteral("sign")).toString() == QLatin1String("2.28"))
+                ++zvbOk;
+        }
+        if (zvb > 0)
+            check(zvbOk == zvb && gz.value(QStringLiteral("style")).toObject().contains(QStringLiteral("zvb")),
+                  QStringLiteral("%1 easement line(s) drawn as boundary 2.28 with hatch style").arg(zvb));
+    }
     check(lengthsOk, QStringLiteral("every segment of a new line has a length"));
     for (const QJsonValue &v : gz.value(QStringLiteral("points")).toArray())
         labelled += v.toObject().value(QStringLiteral("label")).toBool();

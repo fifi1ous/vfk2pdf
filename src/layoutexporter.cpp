@@ -158,6 +158,10 @@ QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, dou
         };
         if (!l.lengths.isEmpty())
             o[QStringLiteral("lengths")] = QJsonArray::fromStringList(l.lengths);
+        if (l.closed)
+            o[QStringLiteral("closed")] = true;
+        if (l.source == QLatin1String("ZVB") && !d.zvbSign.isEmpty())
+            o[QStringLiteral("sign")] = d.zvbSign;    // hranice rozsahu VB → čára podle značky
         lines.append(o);
     }
 
@@ -215,6 +219,11 @@ QJsonObject drawingBlock(const Grafika &d, const DrawingData &dd, int scale, dou
              {"lengthSize", d.lengthSize}, {"lengthOffset", d.lengthOffset},
              {"lengthsInParentheses", d.lengthsInParentheses},
              {"minLengthSegment", d.minLengthSegment},
+             {"zvb", QJsonObject{
+                  {"red", d.zvbRed}, {"hatch", d.zvbHatch},
+                  {"hatchSpacing", d.zvbHatchSpacing}, {"hatchAngle", d.zvbHatchAngle},
+                  {"hatchWidth", d.zvbHatchWidth},
+              }},
          }},
         {"lines", lines}, {"points", points}, {"texts", texts}, {"symbols", symbols},
     };
@@ -231,7 +240,14 @@ QJsonObject mapSignsToJson(const MapoveZnacky &m)
     for (const MapLineType &t : m.lineTypes) {
         QJsonArray dash;
         for (double d : t.dash) dash.append(d);
-        lineTypes[t.druh] = QJsonObject{{"name", t.nazev}, {"dash", dash}};
+        QJsonObject o{{"name", t.nazev}, {"dash", dash}};
+        if (!t.ticks.empty()) {
+            QJsonArray ticks;
+            for (const MapLineTick &k : t.ticks)
+                ticks.append(QJsonObject{{"at", k.at}, {"length", k.length}});
+            o[QStringLiteral("ticks")] = ticks;
+        }
+        lineTypes[t.druh] = o;
     }
 
     QJsonObject boundaries;

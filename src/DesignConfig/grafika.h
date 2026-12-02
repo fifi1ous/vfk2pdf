@@ -52,6 +52,16 @@ struct Grafika
     double cancelTickLength = 2.0;     // délka čárky
     double cancelTickGap    = 0.8;     // vzdálenost mezi oběma čárkami (podél čáry)
 
+    // --- věcné břemeno (ZVB, hranice rozsahu VB značkou 2.28 – čára 0.051)
+    // Čára i šrafa se kreslí červeně i u dosavadního stavu; rušené VB černě se škrtnutím (17.9).
+    // Kolmé čárky čáry 0.05 míří dovnitř uzavřeného obvodu (do zatížené části pozemku).
+    QString zvbSign        = QStringLiteral("2.28");   // hraniční značka (kód čáry z mapoveznacky.h)
+    bool    zvbRed         = true;     // čára a šrafa VB vždy červeně
+    bool    zvbHatch       = true;     // uzavřený obvod VB vyšrafovat
+    double  zvbHatchSpacing = 1.0;     // vzdálenost šrafovacích čar, mm na listu
+    double  zvbHatchAngle  = 45.0;     // úhel šrafy od vodorovné osy listu, stupně
+    double  zvbHatchWidth  = 0.13;     // tloušťka šrafovací čáry, mm
+
     // --- body (bod 17.8 c)): značka 1.05, černě dosavadní, červeně nové ---
     bool   pointSymbols   = false;     // false = na lomových bodech se kroužky nekreslí
     double pointDiameter  = 1.0;       // průměr kroužku

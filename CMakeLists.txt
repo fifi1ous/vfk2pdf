@@ -89,6 +89,9 @@ add_test(NAME layout_export_03286
 add_test(NAME layout_export_03297
          COMMAND test_layout ${CMAKE_CURRENT_SOURCE_DIR}/data/698032_ZPMZ_03297_vfk.vfk
                  ${CMAKE_BINARY_DIR}/test-run/layout_03297.json)
+add_test(NAME layout_export_02023_vb
+         COMMAND test_layout ${CMAKE_CURRENT_SOURCE_DIR}/data/779873_ZPMZ_02023_vfk.vfk
+                 ${CMAKE_BINARY_DIR}/test-run/layout_02023.json)
 
 # whole chain: VFK -> layout.json -> PDF (the PDF step needs node; without it,
 # open the json in editor/layout2pdf.html)
