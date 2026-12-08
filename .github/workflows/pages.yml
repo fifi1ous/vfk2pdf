@@ -1,0 +1,95 @@
+# Web version: vfk2json.js (C++ → WebAssembly, Qt for WebAssembly) + editor/ → GitHub Pages.
+# Pull request: build + browser test.  Push to main: also deploy to
+#   https://fifi1ous.github.io/vfk2pdf/
+# One-time: Settings → Pages → Source: GitHub Actions.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  QT_VERSION: "6.8.3"
+  EMSDK_VERSION: "3.1.56"   # the one Qt 6.8 for WebAssembly is built with
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache Qt
+        id: qt-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/Qt
+          key: qt-wasm-${{ env.QT_VERSION }}
+
+      - name: Install Qt for WebAssembly (+ desktop host Qt)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        run: |
+          pip install aqtinstall
+          aqt install-qt all_os wasm ${{ env.QT_VERSION }} wasm_singlethread --autodesktop -O ~/Qt
+
+      - name: Install Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+
+      - name: Build vfk2json.js
+        run: |
+          ~/Qt/$QT_VERSION/wasm_singlethread/bin/qt-cmake -S . -B build-wasm \
+            -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH=$HOME/Qt/$QT_VERSION/gcc_64
+          cmake --build build-wasm --parallel
+          ls -l build-wasm/vfk2json.js
+
+      - name: Assemble site
+        run: |
+          mkdir site
+          cp -r editor/. site/
+          rm -f site/README.md site/layout2pdf-cli.js
+          cp build-wasm/vfk2json.js site/
+          cp site/layout2pdf.html site/index.html   # https://fifi1ous.github.io/vfk2pdf/ opens the editor
+          ls -la site
+
+      - name: Browser test (each data/*.vfk → PDF)
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/test_web.py site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
