@@ -1,0 +1,175 @@
+# C++ library (Linux, Windows) + Python wheels (3.10–3.14, Linux, Windows).
+# Pull request: build + test.  Push to main: also publish GitHub releases
+#   "latest"      – replaced on every merge (always the newest main)
+#   "v<version>"  – once per version from project(load_vfk VERSION x.y.z) in CMakeLists.txt
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  QT_VERSION: "6.8.3"
+
+jobs:
+  # ------------------------------------------------------------------ C++ library
+  cpp:
+    name: C++ ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            qt_arch: linux_gcc_64
+          - os: windows-latest
+            platform: windows-x64
+            qt_arch: win64_msvc2022_64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+
+      - name: Version
+        id: ver
+        run: echo "version=$(sed -nE 's/^project\(load_vfk VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DVFK_EXPORT_ON_BUILD=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Install + bundle Qt
+        run: |
+          name="vfk2json-${{ steps.ver.outputs.version }}-${{ matrix.platform }}"
+          cmake --install build --config Release --prefix "pkg/$name"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp "$QT_ROOT_DIR/bin/Qt6Core.dll" "pkg/$name/bin/"
+          else
+            # vfk2json has RUNPATH $ORIGIN → Qt + its ICU next to it in lib/
+            cp -P "$QT_ROOT_DIR"/lib/libQt6Core.so* "$QT_ROOT_DIR"/lib/libicu*.so* "pkg/$name/lib/"
+          fi
+          cp LICENSE README.md "pkg/$name/"
+          cd pkg && 7z a -tzip "../$name.zip" "$name" > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpp-${{ matrix.platform }}
+          path: vfk2json-*.zip
+
+  # ------------------------------------------------------------------ Python wheels
+  wheels:
+    name: wheels ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt (Windows host)
+        if: runner.os == 'Windows'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Qt for CMake (Windows host)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "CMAKE_PREFIX_PATH=$QT_ROOT_DIR" >> "$GITHUB_ENV"
+
+      - name: Build + test wheels
+        uses: pypa/cibuildwheel@v3.2
+        env:
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-*"
+          CIBW_SKIP: "*-musllinux_*"
+          CIBW_ARCHS_LINUX: x86_64
+          CIBW_ARCHS_WINDOWS: AMD64
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          # Linux: Qt inside the manylinux container; auditwheel bundles libQt6Core + ICU
+          CIBW_BEFORE_ALL_LINUX: >
+            pip install aqtinstall &&
+            aqt install-qt linux desktop ${{ env.QT_VERSION }} linux_gcc_64 -O /opt/Qt
+          CIBW_ENVIRONMENT_LINUX: >
+            CMAKE_PREFIX_PATH=/opt/Qt/${{ env.QT_VERSION }}/gcc_64
+            LD_LIBRARY_PATH=/opt/Qt/${{ env.QT_VERSION }}/gcc_64/lib
+          # Windows: Qt from install-qt-action (QT_ROOT_DIR); delvewheel puts Qt6Core.dll into the wheel
+          CIBW_BEFORE_BUILD_WINDOWS: pip install delvewheel
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: delvewheel repair --add-path "%QT_ROOT_DIR%\bin" -w {dest_dir} {wheel}
+          CIBW_TEST_REQUIRES: pytest
+          CIBW_TEST_COMMAND: pytest {project}/tests/test_python.py -q
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run build --sdist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  # ------------------------------------------------------------------ releases (main only)
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [cpp, wheels, sdist]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Release "latest"
+        run: |
+          ls -l dist
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/* \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "latest (main @ ${GITHUB_SHA::7})" \
+            --notes "Automatic build of the newest main. Python: \`pip install vfk2pdf --find-links https://github.com/${GITHUB_REPOSITORY}/releases/expanded_assets/latest\`"
+
+      - name: Release "v<version>" (once per version)
+        run: |
+          v="v$(sed -nE 's/^project\(load_vfk VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)"
+          if gh release view "$v" > /dev/null 2>&1; then
+            echo "$v already released – bump the VERSION in CMakeLists.txt for a new one"
+          else
+            gh release create "$v" dist/* --target "$GITHUB_SHA" --title "vfk2pdf $v" --generate-notes
+          fi

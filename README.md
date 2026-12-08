@@ -38,7 +38,7 @@ The wheels carry their own Qt – nothing else to install. Errors: `FileNotFound
 
 Download `vfk2json-<version>-<platform>.zip` from the
 [releases](https://github.com/fifi1ous/vfk2pdf/releases) (Windows: Qt6Core.dll included;
-Linux: needs `libqt6core6`), or build and install it yourself (below).
+Linux: libQt6Core + ICU included in `lib/`), or build and install it yourself (below).
 
 ```cpp
 #include <vfk2json.h>   // no Qt in this header
