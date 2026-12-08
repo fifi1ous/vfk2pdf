@@ -52,6 +52,7 @@ jobs:
 
       - name: Build vfk2json.js
         run: |
+          chmod +x ~/Qt/$QT_VERSION/wasm_singlethread/bin/qt-cmake   # aqt unpacks it without the exec bit
           ~/Qt/$QT_VERSION/wasm_singlethread/bin/qt-cmake -S . -B build-wasm \
             -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH=$HOME/Qt/$QT_VERSION/gcc_64
           cmake --build build-wasm --parallel
