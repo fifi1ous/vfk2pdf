@@ -1,6 +1,6 @@
 # vfk2pdf
 
-VFK (Czech cadastral exchange format) → JSON → PDF of the geometric plan.
+VFK → JSON → PDF of the geometric plan.
 The C++ part parses the VFK and writes the JSON; `editor/layout2pdf.html` turns the layout JSON into the PDF.
 
 The JSON gets the name of the VFK with only the extension changed:
