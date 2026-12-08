@@ -14,3 +14,10 @@ CMakeLists.txt.user*
 
 # Documentatio
 .pdf/
+
+# Python package (pip install . / plain CMake build with VFK_BUILD_PYTHON=ON)
+python/vfk2pdf/_core*
+__pycache__/
+*.egg-info/
+dist/
+wheelhouse/

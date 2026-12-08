@@ -1,0 +1,7 @@
+@PACKAGE_INIT@
+
+# find_package(vfk2pdf) → target vfk2pdf::vfk2json (shared library, header vfk2json.h).
+# Qt is linked inside the library; the header has no Qt, so the consumer
+# does not need Qt to compile – only Qt6Core at run time (shipped next to it).
+include("${CMAKE_CURRENT_LIST_DIR}/vfk2pdfTargets.cmake")
+check_required_components(vfk2pdf)
