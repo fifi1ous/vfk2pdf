@@ -308,6 +308,127 @@
       },
     },
 
+    // výkaz výměr (LayoutExporter::vymeryBlock, vzhled DesignConfig/vymery.h):
+    // pevná hlavička (headerLines + header) + záznamy pod sebou od rowsTop po rowHeight.
+    // Svislice columnLines vedou od spodku hlavičky po poslední záznam, vodorovné čáry
+    // mezi záznamy podle příznaků řádku: soucet → sumLines, newGroup → groupLines,
+    // newParcel → rowLines. Buňka s keyBottom má dvě poloviny (druh pozemku / způsob
+    // využití), fraction = zlomková čára mezi nimi. Pod tabulkou poznámky.
+    VymeryBlock: {
+      tableBottom(obj) {
+        return obj.rowsTop + (obj.rows || []).length * obj.rowHeight;
+      },
+      noteStyle(obj) {
+        const n = obj.note || {};
+        return { size: n.size || 10, bold: !!n.bold, hAlign: n.hAlign || "left", vAlign: "top", w: n.w || obj.width, x: n.x || 0 };
+      },
+      // texty pod tabulkou: nadpis + poznámky, každý jako samostatný odstavec
+      noteItems(obj) {
+        const notes = obj.notes || [];
+        if (!notes.length) return [];
+        return (obj.notesTitle ? [obj.notesTitle] : []).concat(notes);
+      },
+      notesHeight(ctx, obj) {
+        const items = this.noteItems(obj);
+        if (!items.length) return 0;
+        const st = this.noteStyle(obj);
+        const font = st.bold ? ctx.fonts.bold : ctx.fonts.regular;
+        return (obj.notesGap || 0)
+          + items.reduce((s, t) => s + textHeightMm(t, font, st.size, st.w, 0), 0);
+      },
+      height(obj, ctx) {
+        return this.tableBottom(obj) + this.notesHeight(ctx, obj);
+      },
+      draw(ctx, obj) {
+        const lw = obj.lines || {};
+        const widthOf = (style) => (style === "medium" ? lw.medium || 0.5 : lw.thin || 0.25);
+        const dash = [(lw.dashLength || 0.8) * MM, (lw.dashGap || 0.6) * MM];
+        const line = (x1, y1, x2, y2, width, dashed) => {
+          ctx.page.drawLine({
+            start: { x: (BLEED + x1) * MM, y: (ctx.H - BLEED - y1) * MM },
+            end: { x: (BLEED + x2) * MM, y: (ctx.H - BLEED - y2) * MM },
+            thickness: width * MM,
+            lineCap: dashed ? ctx.PDFLib.LineCapStyle.Butt : ctx.PDFLib.LineCapStyle.Projecting,
+            dashArray: dashed ? dash : undefined,
+            color: ctx.black,
+          });
+        };
+
+        const pad = obj.padding || 0;
+        const rows = obj.rows || [];
+        const top = obj.rowsTop, rh = obj.rowHeight;
+        const bottom = this.tableBottom(obj);
+
+        // --- hlavička
+        for (const l of obj.headerLines || [])
+          line(l.x1, l.y1, l.x2, l.y2, l.width || widthOf(l.style), !!l.dashed);
+        for (const t of obj.header || []) drawTextBox(ctx, t, t.text, { ...t, pad });
+
+        if (!rows.length) return;
+
+        // --- svislice datové části
+        for (const c of obj.columnLines || [])
+          line(c.x, top, c.x, bottom, c.width || widthOf(c.style), !!c.dashed);
+
+        // --- čáry mezi záznamy (nad záznamem; nad prvním je spodek hlavičky)
+        const rowW = widthOf(obj.rowLineStyle);
+        rows.forEach((r, i) => {
+          if (i === 0) return;
+          const spans = r.soucet ? obj.sumLines : r.newGroup ? obj.groupLines : r.newParcel ? obj.rowLines : null;
+          const y = top + i * rh;
+          for (const [x1, x2] of spans || []) line(x1, y, x2, y, rowW, false);
+        });
+        if (obj.bottomLine) line(0, bottom, obj.width, bottom, widthOf("medium"), false);
+
+        // --- hodnoty
+        const size = obj.fontSize || 8;
+        const sizeTop = obj.fontSizeTop || size;
+        const sizeBottom = obj.fontSizeBottom || size;
+        const inset = obj.fractionInset || 0;
+        const shift = obj.textShift || 0;        // posun hodnot dolů (nízké řádky výkazu BPEJ)
+        const cellText = (box, text, sz, hAlign) =>
+          drawTextBox(ctx, { x: box.x + pad, y: box.y + shift, w: box.w - 2 * pad, h: box.h }, text,
+            { size: sz, hAlign, vAlign: "center", pad: 0, noWrap: true });
+
+        rows.forEach((r, i) => {
+          const y = top + i * rh;
+          const v = r.values || {};
+          for (const c of obj.cells || []) {
+            const upper = v[c.key] || "";
+            const lower = c.keyBottom ? v[c.keyBottom] || "" : "";
+            const hAlign = c.hAlign || "center";
+            if (!c.keyBottom) {
+              if (upper) cellText({ x: c.x, y, w: c.w, h: rh }, upper, size, hAlign);
+              continue;
+            }
+            if (upper && lower) {
+              cellText({ x: c.x, y, w: c.w, h: rh / 2 }, upper, sizeTop, hAlign);
+              cellText({ x: c.x, y: y + rh / 2, w: c.w, h: rh / 2 }, lower, sizeBottom, hAlign);
+              if (c.fraction)
+                line(c.x + inset, y + rh / 2, c.x + c.w - inset, y + rh / 2, widthOf("thin"), false);
+            } else if (upper) {
+              cellText({ x: c.x, y, w: c.w, h: rh }, upper, sizeTop, hAlign);         // "zahrada"
+            } else if (lower) {
+              cellText({ x: c.x, y: y + rh / 2, w: c.w, h: rh / 2 }, lower, sizeBottom, hAlign);
+            }
+          }
+        });
+
+        // --- poznámky pod tabulkou
+        const items = this.noteItems(obj);
+        if (items.length) {
+          const st = this.noteStyle(obj);
+          const font = st.bold ? ctx.fonts.bold : ctx.fonts.regular;
+          let ny = bottom + (obj.notesGap || 0);
+          for (const t of items) {
+            const h = textHeightMm(t, font, st.size, st.w, 0);
+            drawTextBox(ctx, { x: st.x, y: ny, w: st.w, h }, t, { ...st, pad: 0 });
+            ny += h;
+          }
+        }
+      },
+    },
+
     // grafické znázornění: geometrie v S-JTSK, převod podle obj.view
     //   x_mm = offset + (y0 − Y)·1000/scale,  y_mm = offset + (X − x0)·1000/scale
     // stav prvku: existing → černě, new → červeně, cancelled → černě + 2 červené
@@ -719,6 +840,9 @@
     };
     return { doc, ctx };
   }
+
+  // výkaz BPEJ má stejný tvar jako výkaz výměr (dvě poloviny, bez čar mezi řádky a poznámek)
+  blocks.BpejBlock = blocks.VymeryBlock;
 
   // draws the object on a new page of `doc` (object size + BLEED on every side)
   function drawObjectPage(doc, ctx, obj) {

@@ -18,6 +18,7 @@ add_library(vfk_core STATIC
     src/DesignConfig/popispole.h
     src/DesignConfig/seznamsouradnic.h
     src/DesignConfig/vymery.h
+    src/DesignConfig/bpej.h
     src/DesignConfig/grafika.h
     src/DesignConfig/mapoveznacky.h
 

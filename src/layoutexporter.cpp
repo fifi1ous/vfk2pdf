@@ -10,6 +10,7 @@
 #include "DesignConfig/grafika.h"
 #include "DesignConfig/mapoveznacky.h"
 #include "DesignConfig/popispole.h"
+#include "DesignConfig/bpej.h"
 #include "DesignConfig/seznamsouradnic.h"
 #include "DesignConfig/vymery.h"
 #include "vfkdrawingbuilder.h"
@@ -222,6 +223,71 @@ QJsonObject vymeryBlock(const Vymery &d, const VymeryData &v, double x, double y
              {"zuv", v.zuv}, {"rozdilMimoToleranci", v.rozdilMimoToleranci},
          }},
         {"notesTitle", d.notesTitle}, {"notesGap", d.notesGap}, {"note", note}, {"notes", notes},
+    };
+}
+
+// Výkaz BPEJ – objekt "BpejBlock" (vzhled DesignConfig/bpej.h, data VfkTableBuilder::vykazBpej).
+// Stejný tvar jako "VymeryBlock" (editor ho kreslí stejně), jen bez příznaků řádků,
+// čar mezi řádky, součtů a poznámek. Řádek = dvojice záznamů (levá / pravá polovina).
+QJsonObject bpejBlock(const Bpej &d, const BpejData &b, double x, double y)
+{
+    auto style = [&](PopisPoleLine::Weight w) { return w == PopisPoleLine::Medium ? "medium" : "thin"; };
+    auto width = [&](PopisPoleLine::Weight w) { return w == PopisPoleLine::Medium ? d.mediumLine : d.thinLine; };
+
+    QJsonArray headerLines;
+    for (const VymeryLine &l : d.headerLines()) {
+        QJsonObject o{
+            {"x1", l.x1}, {"y1", l.y1}, {"x2", l.x2}, {"y2", l.y2},
+            {"style", style(l.weight)}, {"width", width(l.weight)},
+        };
+        if (l.dashed)
+            o[QStringLiteral("dashed")] = true;
+        headerLines.append(o);
+    }
+
+    QJsonArray header;
+    for (const PopisPoleText &t : d.header())
+        header.append(textToJson(t));
+
+    QJsonArray columnLines;
+    for (const VymeryColumnLine &c : d.columnLines()) {
+        QJsonObject o{{"x", c.x}, {"style", style(c.weight)}, {"width", width(c.weight)}};
+        if (c.dashed)
+            o[QStringLiteral("dashed")] = true;
+        columnLines.append(o);
+    }
+
+    QJsonArray cells;
+    for (const VymeryCell &c : d.cells())
+        cells.append(QJsonObject{{"key", c.key}, {"x", c.x}, {"w", c.width}, {"hAlign", toString(c.hAlign)}});
+
+    QJsonArray rows;
+    for (const auto &r : b.rows) {
+        QJsonObject values;
+        for (auto it = r.cbegin(); it != r.cend(); ++it)
+            if (!it.value().isEmpty())
+                values[it.key()] = it.value();
+        rows.append(QJsonObject{{"values", values}});
+    }
+
+    const double height = d.rowsTop + d.rowHeight * double(b.rows.size());
+
+    return {
+        {"id", d.id}, {"type", "BpejBlock"}, {"locked", d.locked},
+        {"x", round2(x)}, {"y", round2(y)}, {"width", d.width}, {"height", round2(height)},
+        {"headerFont", d.headerFont}, {"dataFont", d.dataFont}, {"padding", d.padding},
+        {"lines", QJsonObject{
+             {"thin", d.thinLine}, {"medium", d.mediumLine},
+             {"dashLength", d.dashLength}, {"dashGap", d.dashGap},
+         }},
+        {"rowsTop", d.rowsTop}, {"rowHeight", d.rowHeight}, {"textShift", d.textShift},
+        {"fontSize", d.fontSize}, {"fontSizeTop", d.fontSize}, {"fontSizeBottom", d.fontSize},
+        {"maxHeight", d.maxHeight}, {"repeatHeader", d.repeatHeader},
+        {"bottomLine", d.bottomLine},
+        {"headerLines", headerLines}, {"header", header},
+        {"columnLines", columnLines}, {"cells", cells},
+        {"rows", rows},
+        {"records", qsizetype(b.records.size())},
     };
 }
 
@@ -552,8 +618,12 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
 
     // výkaz výměr dostane vlastní stránku (A4 na výšku), aby nezmenšil kresbu na první
     // stránce – když ho nemá už předchozí layout a stránka 2 ještě není
+    // výkaz BPEJ jde na stejnou stránku pod výkaz výměr
     const VymeryData vykaz = VfkTableBuilder::vykazVymer(data);
-    if (vykaz.valid && pages.size() < 2 && !prev.contains(Vymery{}.id))
+    const BpejData bpej = VfkTableBuilder::vykazBpej(data);
+    const bool needPage2 = (vykaz.valid && !prev.contains(Vymery{}.id))
+                           || (bpej.valid && !prev.contains(Bpej{}.id));
+    if (needPage2 && pages.size() < 2)
         pages.push_back(LayoutSheet::paper(QStringLiteral("A4"), QStringLiteral("portrait")));
     const int lastPage = int(pages.size()) - 1;
 
@@ -631,6 +701,8 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
     double areaBottom = ppObj.value(QStringLiteral("y")).toDouble();   // spodní hrana volné plochy pro kresbu
     for (const QString &w : vykaz.warnings)
         qWarning().noquote() << "vymery:" << w;
+    int vymeryPage = -1;          // stránka a spodní hrana výkazu výměr (pod něj jde výkaz BPEJ)
+    double vymeryBottom = 0.0;
     if (vykaz.valid) {
         const Vymery d;
         const int vPage = std::min(1, lastPage);
@@ -645,6 +717,30 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         o[QStringLiteral("y")] = round2(pos.y);
         o[QStringLiteral("page")] = pos.page;
         // na první stránce mezi seznamem a popisovým polem → kresba jen nad ním
+        if (pos.page == 0 && pos.y > tableBottom && pos.y < areaBottom)
+            areaBottom = pos.y;
+        vymeryPage = pos.page;
+        vymeryBottom = pos.y + o.value(QStringLiteral("height")).toDouble();
+        objects.append(o);
+    }
+
+    // výkaz BPEJ – pod výkazem výměr, bez něj vlevo nahoře na druhé stránce
+    for (const QString &w : bpej.warnings)
+        qWarning().noquote() << "bpej:" << w;
+    if (bpej.valid) {
+        const Bpej d;
+        const int bPage = vymeryPage >= 0 ? vymeryPage : std::min(1, lastPage);
+        const LayoutSheet &bs = pages[std::size_t(bPage)];
+        QJsonObject o = bpejBlock(d, bpej, 0.0, 0.0);
+        const double dx = d.defaultX != 0.0 ? d.defaultX : bs.width - bs.margin - d.width;
+        const double dy = d.defaultY != 0.0 ? d.defaultY
+                        : vymeryPage >= 0 ? vymeryBottom + d.gap : bs.margin;
+        PrevState pos = place(d.id, d.locked, dx, dy);
+        if (!prev.contains(d.id))
+            pos.page = bPage;
+        o[QStringLiteral("x")] = round2(pos.x);
+        o[QStringLiteral("y")] = round2(pos.y);
+        o[QStringLiteral("page")] = pos.page;
         if (pos.page == 0 && pos.y > tableBottom && pos.y < areaBottom)
             areaBottom = pos.y;
         objects.append(o);

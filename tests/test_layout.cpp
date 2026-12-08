@@ -18,6 +18,7 @@
 #include "processvfk.h"
 #include "vfkdrawingbuilder.h"
 #include "vfktablebuilder.h"
+#include "DesignConfig/bpej.h"
 #include "DesignConfig/vymery.h"
 
 namespace {
@@ -84,23 +85,59 @@ int main(int argc, char *argv[])
 
     // výkaz výměr – jen jednoduchý případ (jedna dosavadní parcela, trvá v novém stavu),
     // pak má vlastní stránku 2
+    // výkaz BPEJ (BDP nového stavu) jde na stránku 2 pod výkaz výměr
     const VymeryData vykaz = VfkTableBuilder::vykazVymer(ProcessVFK::getData());
+    const BpejData bpej = VfkTableBuilder::vykazBpej(ProcessVFK::getData());
+    const bool page2 = vykaz.valid || bpej.valid;
     const QJsonArray pages = root.value(QStringLiteral("pages")).toArray();
-    check(pages.size() == (vykaz.valid ? 2 : 1)
+    check(pages.size() == (page2 ? 2 : 1)
               && pages.first().toObject().value(QStringLiteral("format")).toString() == QLatin1String("A4")
               && pages.first().toObject().value(QStringLiteral("width")).toDouble() == 210.0,
-          vykaz.valid ? QStringLiteral("two pages A4 portrait (page 2 = vykaz vymer)")
-                      : QStringLiteral("one page A4 portrait"));
+          page2 ? QStringLiteral("two pages A4 portrait (page 2 = vykaz vymer / BPEJ)")
+                : QStringLiteral("one page A4 portrait"));
     bool allOnPage0 = true;
     for (const QJsonValue &v : objects) {
-        const bool isVykaz = v.toObject().value(QStringLiteral("id")).toString() == QLatin1String("vymery");
-        allOnPage0 &= v.toObject().value(QStringLiteral("page")).toInt(-1) == (isVykaz ? 1 : 0);
+        const QString id = v.toObject().value(QStringLiteral("id")).toString();
+        const bool onPage2 = id == QLatin1String("vymery") || id == QLatin1String("bpej");
+        allOnPage0 &= v.toObject().value(QStringLiteral("page")).toInt(-1) == (onPage2 ? 1 : 0);
     }
-    check(allOnPage0, vykaz.valid ? QStringLiteral("every object on page 0, vymery on page 1")
-                                  : QStringLiteral("every object on page 0"));
-    check(objects.size() == (vykaz.valid ? 4 : 3),
-          vykaz.valid ? QStringLiteral("4 objects (popis_pole, seznam_souradnic, vymery, graficke_znazorneni)")
-                      : QStringLiteral("3 objects (popis_pole, seznam_souradnic, graficke_znazorneni)"));
+    check(allOnPage0, page2 ? QStringLiteral("every object on page 0, vymery / bpej on page 1")
+                            : QStringLiteral("every object on page 0"));
+    const int expectedObjects = 3 + (vykaz.valid ? 1 : 0) + (bpej.valid ? 1 : 0);
+    check(objects.size() == expectedObjects,
+          QStringLiteral("%1 objects (popis_pole, seznam_souradnic, graficke_znazorneni%2%3)")
+              .arg(expectedObjects)
+              .arg(vykaz.valid ? QStringLiteral(", vymery") : QString())
+              .arg(bpej.valid ? QStringLiteral(", bpej") : QString()));
+
+    {
+        const QJsonObject bo = objectById(objects, QStringLiteral("bpej"));
+        if (!bpej.valid) {
+            check(bo.isEmpty() && !bpej.warnings.isEmpty(),
+                  QStringLiteral("no vykaz BPEJ: %1").arg(bpej.warnings.value(0)));
+        } else {
+            const QJsonArray rows = bo.value(QStringLiteral("rows")).toArray();
+            const qsizetype n = qsizetype(bpej.records.size());
+            check(bo.value(QStringLiteral("type")).toString() == QLatin1String("BpejBlock"),
+                  QStringLiteral("bpej is BpejBlock"));
+            check(rows.size() == (n + 1) / 2,
+                  QStringLiteral("bpej %1 records in %2 rows (left half first)").arg(n).arg(rows.size()));
+            const QJsonObject first = rows.first().toObject().value(QStringLiteral("values")).toObject();
+            check(first.value(QStringLiteral("l_parcela_kn")).toString() == bpej.records.front().value(QStringLiteral("parcela_kn"))
+                      && !first.value(QStringLiteral("l_kod")).toString().isEmpty()
+                      && first.contains(QStringLiteral("r_kod")) == (n > 1),
+                  QStringLiteral("bpej first row: %1 %2").arg(first.value(QStringLiteral("l_parcela_kn")).toString(),
+                                                         first.value(QStringLiteral("l_kod")).toString()));
+            check(bo.value(QStringLiteral("cells")).toArray().size() == qsizetype(Bpej{}.cells().size())
+                      && bo.value(QStringLiteral("headerLines")).toArray().size() == qsizetype(Bpej{}.headerLines().size()),
+                  QStringLiteral("bpej design (header lines, cells) exported"));
+            const QJsonObject vo = objectById(objects, QStringLiteral("vymery"));
+            if (!vo.isEmpty())
+                check(bo.value(QStringLiteral("y")).toDouble()
+                          >= vo.value(QStringLiteral("y")).toDouble() + vo.value(QStringLiteral("height")).toDouble(),
+                      QStringLiteral("bpej below vymery"));
+        }
+    }
 
     {
         const QJsonObject vo = objectById(objects, QStringLiteral("vymery"));

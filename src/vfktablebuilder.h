@@ -65,6 +65,22 @@ struct VymeryData
     QStringList warnings;
 };
 
+// Výkaz BPEJ k parcelám nového stavu – vstup pro Bpej (DesignConfig/bpej.h).
+struct BpejData
+{
+    // Jeden záznam = jedna dvojice parcela nového stavu × kód BPEJ, v pořadí kreslení.
+    // Klíče bez předpony: parcela_kn, parcela_ze, kod, vymera_ha, vymera_m2h, vymera_m2, bpej_dil.
+    std::vector<QMap<QString, QString>> records;
+
+    // Řádky tabulky: levá polovina = prvních ceil(n/2) záznamů, pravá = zbytek.
+    // Klíče s předponou l_ / r_ (Bpej::cells), prázdný klíč se nekreslí.
+    std::vector<QMap<QString, QString>> rows;
+
+    // valid = výkaz se vytvořil; jinak warnings říkají proč (objekt se do layoutu nepřidá)
+    bool        valid = false;
+    QStringList warnings;
+};
+
 class VfkTableBuilder
 {
 public:
@@ -103,6 +119,18 @@ public:
     //   (ZUV 2: bod 14.6, nad 2 m² navíc varování; ZUV 0: bod 14.10).
     // - Číslo LV, typ stavby a způsob využití stavby ve VFK GP nejsou → zůstanou prázdné.
     static VymeryData vykazVymer(const VfkData &data);
+
+    // Výkaz údajů o BPEJ k parcelám nového stavu z bloku BDP (PRIZNAK_KONTEXTU 3),
+    // spárovaných s PAR nového stavu přes BDP.PAR_ID = PAR.ID.
+    //
+    // - Pořadí: parcely jako ve výkazu výměr (k.ú., druh číslování, kmen, poddělení),
+    //   v parcele podle kódu BPEJ. Číslo parcely je v každém záznamu.
+    // - Parcela PAR_TYPE "PZE" jde do sloupce zjednodušené evidence, jinak do KN.
+    // - Výměry rozdělené na ha | stovky m² | m² jako ve výkazu výměr.
+    // - Liší-li se součet výměr BPEJ parcely od její výměry, jen varování.
+    // - "BPEJ na dílu parcely" ve VFK není → prázdné.
+    // - Bez záznamů (žádné BDP nového stavu) valid = false.
+    static BpejData vykazBpej(const VfkData &data);
 
 };
 

@@ -304,3 +304,80 @@ VymeryData VfkTableBuilder::vykazVymer(const VfkData &data)
     out.valid = true;
     return out;
 }
+
+BpejData VfkTableBuilder::vykazBpej(const VfkData &data)
+{
+    BpejData out;
+
+    // parcely nového stavu podle ID
+    QHash<long long, const VfkPar *> novy;
+    for (const VfkPar &p : data.vymera.par)
+        if (p.priznak_kontextu == 3)
+            novy.insert(p.id, &p);
+
+    struct Rec { const VfkPar *par; const VfkBdp *bdp; };
+    std::vector<Rec> recs;
+    for (const VfkBdp &b : data.bpej.bdp) {
+        if (b.priznak_kontextu != 3)
+            continue;
+        const VfkPar *p = novy.value(b.par_id, nullptr);
+        if (!p) {
+            out.warnings << QStringLiteral("BPEJ %1: parcela PAR_ID %2 není v novém stavu, vynecháno.")
+                                .arg(b.bpej_kod).arg(b.par_id);
+            continue;
+        }
+        recs.push_back({ p, &b });
+    }
+
+    if (recs.empty()) {
+        out.warnings << QStringLiteral("Výkaz BPEJ nevytvořen: VFK neobsahuje BPEJ parcel nového stavu (blok BDP).");
+        return out;
+    }
+
+    std::stable_sort(recs.begin(), recs.end(), [](const Rec &x, const Rec &y) {
+        const VfkPar &a = *x.par, &b = *y.par;
+        if (a.kat_uz_kod != b.kat_uz_kod) return a.kat_uz_kod < b.kat_uz_kod;
+        if (a.druh_cislovani != b.druh_cislovani) return a.druh_cislovani < b.druh_cislovani;
+        if (a.kmenove_cislo_par != b.kmenove_cislo_par) return a.kmenove_cislo_par < b.kmenove_cislo_par;
+        if (a.podeleni_cisla_par != b.podeleni_cisla_par) return a.podeleni_cisla_par < b.podeleni_cisla_par;
+        if (a.dil_parcely != b.dil_parcely) return a.dil_parcely < b.dil_parcely;
+        return x.bdp->bpej_kod < y.bdp->bpej_kod;
+    });
+
+    // kontrola: součet výměr BPEJ parcely = výměra parcely
+    QHash<long long, long long> soucet;
+    for (const Rec &r : recs)
+        soucet[r.par->id] += r.bdp->vymera;
+    QHash<long long, bool> hlaseno;
+    for (const Rec &r : recs) {
+        if (hlaseno.contains(r.par->id) || soucet.value(r.par->id) == r.par->vymera)
+            continue;
+        hlaseno.insert(r.par->id, true);
+        out.warnings << QStringLiteral("BPEJ parcely %1: součet výměr %2 m2 ≠ výměra parcely %3 m2.")
+                            .arg(r.par->parcelniCislo()).arg(soucet.value(r.par->id)).arg(r.par->vymera);
+    }
+
+    for (const Rec &r : recs) {
+        QMap<QString, QString> v;
+        const bool ze = r.par->par_type == QLatin1String("PZE");
+        v[ze ? QStringLiteral("parcela_ze") : QStringLiteral("parcela_kn")] = r.par->parcelniCislo();
+        v[QStringLiteral("kod")] = r.bdp->bpej_kod;
+        putArea(v, QStringLiteral("vymera"), r.bdp->vymera);
+        out.records.push_back(v);
+    }
+
+    // levá polovina = prvních ceil(n/2) záznamů, pravá = zbytek
+    const std::size_t n = out.records.size(), left = (n + 1) / 2;
+    for (std::size_t i = 0; i < left; ++i) {
+        QMap<QString, QString> row;
+        for (auto it = out.records[i].cbegin(); it != out.records[i].cend(); ++it)
+            row[QStringLiteral("l_") + it.key()] = it.value();
+        if (left + i < n)
+            for (auto it = out.records[left + i].cbegin(); it != out.records[left + i].cend(); ++it)
+                row[QStringLiteral("r_") + it.key()] = it.value();
+        out.rows.push_back(row);
+    }
+
+    out.valid = true;
+    return out;
+}

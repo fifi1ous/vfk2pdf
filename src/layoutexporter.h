@@ -15,7 +15,7 @@
 //   version, source { vfk, exported }
 //   pages   [ { format, orientation, width, height } ]     – mm, A1–A4 na výšku / na šířku
 //   styles  { lines { thin, medium }, mapSigns }           – mm
-//   objects [ FixedBlock | TableBlock | Drawing ]          – každý s "page" (index do pages)
+//   objects [ FixedBlock | TableBlock | VymeryBlock | BpejBlock | Drawing ]          – každý s "page" (index do pages)
 //
 // Všechny pozice jsou v mm, počátek = levý horní roh své stránky, osa y dolů.
 // Každý objekt má stálé "id"; když cílový soubor už existuje, převezmou
