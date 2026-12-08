@@ -11,6 +11,7 @@
 #include "DesignConfig/mapoveznacky.h"
 #include "DesignConfig/popispole.h"
 #include "DesignConfig/seznamsouradnic.h"
+#include "DesignConfig/vymery.h"
 #include "vfkdrawingbuilder.h"
 #include "vfktablebuilder.h"
 
@@ -114,6 +115,113 @@ QJsonObject tableBlock(const Design &d, const SeznamSouradnicData &table, double
         {"rowsTop", d.rowsTop}, {"rowHeight", d.rowHeight},
         {"maxHeight", d.maxHeight}, {"repeatHeader", d.repeatHeader},
         {"header", header}, {"columns", columns}, {"rows", rows},
+    };
+}
+
+// Výkaz výměr – objekt "VymeryBlock" (vzhled DesignConfig/vymery.h, data VfkTableBuilder::vykazVymer).
+// Řádky nesou příznaky newGroup / newParcel / soucet, podle nich editor kreslí
+// groupLines / rowLines / sumLines.
+QJsonObject vymeryBlock(const Vymery &d, const VymeryData &v, double x, double y)
+{
+    auto lineJson = [&](double x1, double y1, double x2, double y2, PopisPoleLine::Weight w, bool dashed) {
+        QJsonObject o{
+            {"x1", x1}, {"y1", y1}, {"x2", x2}, {"y2", y2},
+            {"style", w == PopisPoleLine::Medium ? "medium" : "thin"},
+            {"width", w == PopisPoleLine::Medium ? d.mediumLine : d.thinLine},
+        };
+        if (dashed)
+            o[QStringLiteral("dashed")] = true;
+        return o;
+    };
+    auto spans = [](const std::vector<VymerySpan> &s) {
+        QJsonArray a;
+        for (const VymerySpan &sp : s)
+            a.append(QJsonArray{sp.x1, sp.x2});
+        return a;
+    };
+
+    QJsonArray headerLines;
+    for (const VymeryLine &l : d.headerLines)
+        headerLines.append(lineJson(l.x1, l.y1, l.x2, l.y2, l.weight, l.dashed));
+
+    QJsonArray header;
+    for (const PopisPoleText &t : d.header)
+        header.append(textToJson(t));
+
+    QJsonArray columnLines;
+    for (const VymeryColumnLine &c : d.columnLines) {
+        QJsonObject o{
+            {"x", c.x}, {"style", c.weight == PopisPoleLine::Medium ? "medium" : "thin"},
+            {"width", c.weight == PopisPoleLine::Medium ? d.mediumLine : d.thinLine},
+        };
+        if (c.dashed)
+            o[QStringLiteral("dashed")] = true;
+        columnLines.append(o);
+    }
+
+    QJsonArray cells;
+    for (const VymeryCell &c : d.cells) {
+        QJsonObject o{{"key", c.key}, {"x", c.x}, {"w", c.width}, {"hAlign", toString(c.hAlign)}};
+        if (!c.keyBottom.isEmpty())
+            o[QStringLiteral("keyBottom")] = c.keyBottom;
+        if (c.fraction)
+            o[QStringLiteral("fraction")] = true;
+        cells.append(o);
+    }
+
+    QJsonArray rows;
+    for (const VymeryRow &r : v.rows) {
+        QJsonObject values;
+        for (auto it = r.values.cbegin(); it != r.values.cend(); ++it)
+            if (!it.value().isEmpty())          // prázdné se nekreslí, nemusí být v souboru
+                values[it.key()] = it.value();
+        rows.append(QJsonObject{
+            {"newGroup", r.newGroup}, {"newParcel", r.newParcel}, {"soucet", r.soucet},
+            {"values", values},
+        });
+    }
+
+    QJsonArray notes;
+    for (const QString &n : v.poznamky)
+        notes.append(n);
+
+    // výška: hlavička + řádky + odhad poznámek (zalamuje je až editor)
+    double height = d.rowsTop + d.rowHeight * double(v.rows.size());
+    if (!v.poznamky.isEmpty()) {
+        const double lineH = d.note.fontSize * 25.4 / 72.0 * 1.2;
+        const double charsPerLine = d.width / (d.note.fontSize * 25.4 / 72.0 * 0.45);
+        double lines = d.notesTitle.isEmpty() ? 0.0 : 1.0;
+        for (const QString &n : v.poznamky)
+            lines += std::ceil(double(n.size()) / charsPerLine);
+        height += d.notesGap + lines * lineH;
+    }
+
+    QJsonObject note = textToJson(d.note);
+    note.remove(QStringLiteral("text"));
+
+    return {
+        {"id", d.id}, {"type", "VymeryBlock"}, {"locked", d.locked},
+        {"x", round2(x)}, {"y", round2(y)}, {"width", d.width}, {"height", round2(height)},
+        {"headerFont", d.headerFont}, {"dataFont", d.dataFont}, {"padding", d.padding},
+        {"lines", QJsonObject{
+             {"thin", d.thinLine}, {"medium", d.mediumLine},
+             {"dashLength", d.dashLength}, {"dashGap", d.dashGap},
+         }},
+        {"rowsTop", d.rowsTop}, {"rowHeight", d.rowHeight},
+        {"fontSize", d.fontSize}, {"fontSizeTop", d.fontSizeTop}, {"fontSizeBottom", d.fontSizeBottom},
+        {"fractionInset", d.fractionInset},
+        {"maxHeight", d.maxHeight}, {"repeatHeader", d.repeatHeader},
+        {"rowLines", spans(d.rowLines)}, {"groupLines", spans(d.groupLines)}, {"sumLines", spans(d.sumLines)},
+        {"rowLineStyle", d.rowLineWeight == PopisPoleLine::Medium ? "medium" : "thin"},
+        {"bottomLine", d.bottomLine},
+        {"headerLines", headerLines}, {"header", header},
+        {"columnLines", columnLines}, {"cells", cells},
+        {"rows", rows},
+        {"sums", QJsonObject{
+             {"dosavadni", v.soucetDosavadni}, {"novy", v.soucetNovy}, {"rozdil", v.rozdil},
+             {"zuv", v.zuv}, {"rozdilMimoToleranci", v.rozdilMimoToleranci},
+         }},
+        {"notesTitle", d.notesTitle}, {"notesGap", d.notesGap}, {"note", note}, {"notes", notes},
     };
 }
 
@@ -440,7 +548,13 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
         fieldValues[it.key()] = it.value();
 
     const auto prev = previousPositions(previous);
-    const std::vector<LayoutSheet> pages = previousPages(previous, sheet);
+    std::vector<LayoutSheet> pages = previousPages(previous, sheet);
+
+    // výkaz výměr dostane vlastní stránku (A4 na výšku), aby nezmenšil kresbu na první
+    // stránce – když ho nemá už předchozí layout a stránka 2 ještě není
+    const VymeryData vykaz = VfkTableBuilder::vykazVymer(data);
+    if (vykaz.valid && pages.size() < 2 && !prev.contains(Vymery{}.id))
+        pages.push_back(LayoutSheet::paper(QStringLiteral("A4"), QStringLiteral("portrait")));
     const int lastPage = int(pages.size()) - 1;
 
     // pozice objektu: nezamčený z předchozího layoutu (stránka oříznutá na počet
@@ -512,13 +626,37 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
     if (tablePage != 0)                 // seznam je na jiné stránce → celá první stránka nad popisovým polem
         tableBottom = sheet0.margin;
 
+    // výkaz výměr – vlevo nahoře na druhé stránce (jen když se dá vytvořit)
+    const QJsonObject ppObj = objects.first().toObject();
+    double areaBottom = ppObj.value(QStringLiteral("y")).toDouble();   // spodní hrana volné plochy pro kresbu
+    for (const QString &w : vykaz.warnings)
+        qWarning().noquote() << "vymery:" << w;
+    if (vykaz.valid) {
+        const Vymery d;
+        const int vPage = std::min(1, lastPage);
+        const LayoutSheet &vs = pages[std::size_t(vPage)];
+        QJsonObject o = vymeryBlock(d, vykaz, 0.0, 0.0);
+        const double dx = d.defaultX != 0.0 ? d.defaultX : vs.width - vs.margin - d.width;
+        const double dy = d.defaultY != 0.0 ? d.defaultY : vs.margin;
+        PrevState pos = place(d.id, d.locked, dx, dy);
+        if (!prev.contains(d.id))
+            pos.page = vPage;
+        o[QStringLiteral("x")] = round2(pos.x);
+        o[QStringLiteral("y")] = round2(pos.y);
+        o[QStringLiteral("page")] = pos.page;
+        // na první stránce mezi seznamem a popisovým polem → kresba jen nad ním
+        if (pos.page == 0 && pos.y > tableBottom && pos.y < areaBottom)
+            areaBottom = pos.y;
+        objects.append(o);
+    }
+
     // grafické znázornění – volné místo mezi seznamem souřadnic a popisovým polem
     const DrawingData drawing = VfkDrawingBuilder::build(data);
     for (const QString &w : drawing.warnings)
         qWarning().noquote() << "drawing:" << w;
     if (drawing.valid) {
         const Grafika g;
-        const double ppTop = objects.first().toObject().value(QStringLiteral("y")).toDouble();
+        const double ppTop = areaBottom;   // popisové pole, případně výkaz výměr nad ním
         const double areaTop = tableBottom + g.gap;
         const double areaW = g.maxWidth  > 0.0 ? g.maxWidth  : sheet0.width - 2.0 * sheet0.margin;
         const double areaH = g.maxHeight > 0.0 ? g.maxHeight

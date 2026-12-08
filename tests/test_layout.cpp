@@ -18,6 +18,7 @@
 #include "processvfk.h"
 #include "vfkdrawingbuilder.h"
 #include "vfktablebuilder.h"
+#include "DesignConfig/vymery.h"
 
 namespace {
 
@@ -80,15 +81,57 @@ int main(int argc, char *argv[])
 
     const QJsonArray objects = root.value(QStringLiteral("objects")).toArray();
     check(root.value(QStringLiteral("version")).toInt() == 1, QStringLiteral("version = 1"));
+
+    // výkaz výměr – jen jednoduchý případ (jedna dosavadní parcela, trvá v novém stavu),
+    // pak má vlastní stránku 2
+    const VymeryData vykaz = VfkTableBuilder::vykazVymer(ProcessVFK::getData());
     const QJsonArray pages = root.value(QStringLiteral("pages")).toArray();
-    check(pages.size() == 1 && pages.first().toObject().value(QStringLiteral("format")).toString() == QLatin1String("A4")
+    check(pages.size() == (vykaz.valid ? 2 : 1)
+              && pages.first().toObject().value(QStringLiteral("format")).toString() == QLatin1String("A4")
               && pages.first().toObject().value(QStringLiteral("width")).toDouble() == 210.0,
-          QStringLiteral("one page A4 portrait"));
+          vykaz.valid ? QStringLiteral("two pages A4 portrait (page 2 = vykaz vymer)")
+                      : QStringLiteral("one page A4 portrait"));
     bool allOnPage0 = true;
-    for (const QJsonValue &v : objects)
-        allOnPage0 &= v.toObject().value(QStringLiteral("page")).toInt(-1) == 0;
-    check(allOnPage0, QStringLiteral("every object on page 0"));
-    check(objects.size() == 3, QStringLiteral("3 objects (popis_pole, seznam_souradnic, graficke_znazorneni)"));
+    for (const QJsonValue &v : objects) {
+        const bool isVykaz = v.toObject().value(QStringLiteral("id")).toString() == QLatin1String("vymery");
+        allOnPage0 &= v.toObject().value(QStringLiteral("page")).toInt(-1) == (isVykaz ? 1 : 0);
+    }
+    check(allOnPage0, vykaz.valid ? QStringLiteral("every object on page 0, vymery on page 1")
+                                  : QStringLiteral("every object on page 0"));
+    check(objects.size() == (vykaz.valid ? 4 : 3),
+          vykaz.valid ? QStringLiteral("4 objects (popis_pole, seznam_souradnic, vymery, graficke_znazorneni)")
+                      : QStringLiteral("3 objects (popis_pole, seznam_souradnic, graficke_znazorneni)"));
+
+    {
+        const QJsonObject vo = objectById(objects, QStringLiteral("vymery"));
+        if (!vykaz.valid) {
+            check(vo.isEmpty() && !vykaz.warnings.isEmpty(),
+                  QStringLiteral("no vykaz vymer: %1").arg(vykaz.warnings.value(0)));
+        } else {
+            const QJsonArray rows = vo.value(QStringLiteral("rows")).toArray();
+            const QJsonObject sums = vo.value(QStringLiteral("sums")).toObject();
+            const QJsonObject last = rows.last().toObject();
+            check(vo.value(QStringLiteral("type")).toString() == QLatin1String("VymeryBlock"),
+                  QStringLiteral("vymery is VymeryBlock"));
+            check(rows.size() == qsizetype(vykaz.rows.size()) && last.value(QStringLiteral("soucet")).toBool(),
+                  QStringLiteral("vymery %1 rows, last = sum row").arg(rows.size()));
+            check(rows.first().toObject().value(QStringLiteral("newGroup")).toBool()
+                      && !rows.first().toObject().value(QStringLiteral("values")).toObject()
+                              .value(QStringLiteral("dos_parcela")).toString().isEmpty(),
+                  QStringLiteral("dosavadni parcela in the first row"));
+            check(sums.value(QStringLiteral("rozdil")).toInt()
+                      == sums.value(QStringLiteral("novy")).toInt() - sums.value(QStringLiteral("dosavadni")).toInt(),
+                  QStringLiteral("rozdil = novy - dosavadni (%1 - %2)")
+                      .arg(sums.value(QStringLiteral("novy")).toInt()).arg(sums.value(QStringLiteral("dosavadni")).toInt()));
+            const bool odkaz = !last.value(QStringLiteral("values")).toObject().value(QStringLiteral("dos_odkaz")).toString().isEmpty();
+            check(odkaz == (vykaz.rozdil != 0)
+                      && vo.value(QStringLiteral("notes")).toArray().size() == (vykaz.rozdil != 0 ? 1 : 0),
+                  QStringLiteral("*1) in the sum row and a note only when rozdil != 0 (%1)").arg(vykaz.rozdil));
+            check(vo.value(QStringLiteral("headerLines")).toArray().size() == qsizetype(Vymery{}.headerLines.size())
+                      && vo.value(QStringLiteral("cells")).toArray().size() == qsizetype(Vymery{}.cells.size()),
+                  QStringLiteral("vymery design (header lines, cells) exported"));
+        }
+    }
 
     const QJsonObject pp = objectById(objects, QStringLiteral("popis_pole"));
     check(pp.value(QStringLiteral("type")).toString() == QLatin1String("FixedBlock"), QStringLiteral("popis_pole is FixedBlock"));

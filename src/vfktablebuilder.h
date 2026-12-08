@@ -59,6 +59,10 @@ struct VymeryData
     // (např. "*1) Rozdíl +1 m2 vzniklý zaokrouhlením výměr …").
     // Je-li rozdil ≠ 0, má součtový řádek dos_odkaz = "*1)" a tady je odpovídající text.
     QStringList poznamky;
+
+    // valid = výkaz se vytvořil; jinak warnings říkají proč (objekt se do layoutu nepřidá)
+    bool        valid = false;
+    QStringList warnings;
 };
 
 class VfkTableBuilder
@@ -82,6 +86,22 @@ public:
                                                const QHash<QString, QString> &poznamky = {},
                                                QChar decimalSeparator = QLatin1Char(','));
 
+    // Výkaz dosavadního a nového stavu údajů KN z bloku PAR
+    // (dosavadní stav = PRIZNAK_KONTEXTU 1, nový stav = PRIZNAK_KONTEXTU 3, jako VfkDrawingBuilder).
+    //
+    // Zatím jen jednoduchý případ (rozhodnuto 2026-12-08): právě jedna dosavadní parcela,
+    // která trvá i v novém stavu (stejné PAR.ID). Každá parcela nového stavu je pak jeden
+    // díl této parcely (díl = celá nová parcela). Jinak valid = false a důvod ve warnings –
+    // VFK neříká, ze které dosavadní parcely který díl je.
+    //
+    // - Čísla parcel přes VfkPar::parcelniCislo(), výměry rozdělené na ha | stovky m² | m².
+    // - Druh pozemku: zkratka z číselníku DRUPOZ ve VFK, když tam je, jinak vestavěná tabulka.
+    //   Způsob využití: jen z číselníku ZPVYPO ve VFK (jinak prázdné).
+    // - Nové parcely: nejdřív ta, která pokračuje (stejné ID), pak podle čísla.
+    // - zuv = 2, když mají všechny nové parcely ZPURVY 2, jinak 0.
+    // - rozdil ≠ 0 → součtový řádek dos_odkaz = "*1)" + poznámka podle šablony z Vymery
+    //   (ZUV 2: bod 14.6, nad 2 m² navíc varování; ZUV 0: bod 14.10).
+    // - Číslo LV, typ stavby a způsob využití stavby ve VFK GP nejsou → zůstanou prázdné.
     static VymeryData vykazVymer(const VfkData &data);
 
 };
