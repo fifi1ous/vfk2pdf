@@ -8,6 +8,12 @@ The JSON gets the name of the VFK with only the extension changed:
 By default it is the **layout JSON** (input of the editor); `data` writes all VFK data instead.
 If the layout JSON already exists, the edits made in the editor are kept.
 
+## In the browser
+
+**https://fifi1ous.github.io/vfk2pdf/** – drop a `.vfk`, adjust the layout, *Download PDF*.
+The C++ code runs in the page as WebAssembly (`vfk2json.js`), so the VFK never leaves the computer.
+Built and deployed by `.github/workflows/pages.yml` after every merge into `main`; see `editor/README.md`.
+
 ## Python
 
 ```bash
@@ -60,7 +66,8 @@ pip install .                           # Python module (Qt must be findable, e.
 ```
 
 CMake options: `VFK_BUILD_APP` (load_vfk), `VFK_BUILD_TESTS`, `VFK_BUILD_LIBRARY` (vfk2json),
-`VFK_BUILD_PYTHON` (module into `python/vfk2pdf/`, then `PYTHONPATH=python`).
+`VFK_BUILD_PYTHON` (module into `python/vfk2pdf/`, then `PYTHONPATH=python`),
+`VFK_BUILD_WASM` (`vfk2json.js`, on by default with Qt for WebAssembly – see `editor/README.md`).
 
 ## Automatic builds
 
@@ -70,3 +77,7 @@ CMake options: `VFK_BUILD_APP` (load_vfk), `VFK_BUILD_TESTS`, `VFK_BUILD_LIBRARY
 - release **latest** – replaced on every merge, always the newest `main`;
 - release **v&lt;version&gt;** – once per version; bump `project(load_vfk VERSION x.y.z)` in `CMakeLists.txt`
   for a new one (the Python package takes its version from there).
+
+`.github/workflows/pages.yml` builds `vfk2json.js`, tests the page in Chromium (`tests/test_web.py`)
+and, after a merge into `main`, deploys it to GitHub Pages
+(one-time: *Settings → Pages → Source: GitHub Actions*).

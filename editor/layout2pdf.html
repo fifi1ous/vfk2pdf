@@ -18,6 +18,9 @@
           color: var(--muted); transition: border-color .15s, background .15s; }
   #drop.over { border-color: var(--accent); background: #eef4fb; }
   #drop strong { color: var(--fg); display: block; word-break: break-all; }
+  #vfkNotes { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12px; }
+  #vfkNotes li { padding: 3px 0 3px 8px; border-left: 3px solid var(--line); margin: 3px 0; color: var(--muted); }
+  #vfkNotes li.mistake { border-left-color: var(--warn); color: var(--warn); }
   label { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
   label.file { display: block; font-size: 13px; }
   label.file input { display: block; margin-top: 3px; font-size: 12px; width: 100%; }
@@ -102,13 +105,16 @@
 <body>
 <aside>
   <h1>vfk2pdf</h1>
-  <p class="sub">layout.json → geometrický plán (PDF)</p>
+  <p class="sub">VFK / layout.json → geometrický plán (PDF)</p>
 
   <div id="drop" tabindex="0">
-    <strong id="dropName">Drop layout.json here</strong>
+    <strong id="dropName">Drop a .vfk or layout.json here</strong>
     or click to choose the file
-    <input id="layoutFile" type="file" accept=".json,application/json" hidden>
+    <input id="layoutFile" type="file" accept=".vfk,.json,application/json" hidden>
   </div>
+  <p class="hint">A .vfk is converted right here in the browser (nothing is uploaded). Dropping the same .vfk
+    again keeps what you changed in the layout.</p>
+  <ul id="vfkNotes" hidden></ul>
 
   <h2>Objects</h2>
   <table id="objects"><tr><td class="hint">No layout loaded.</td></tr></table>
@@ -173,7 +179,7 @@
     <button id="btnSave" disabled>Save layout.json</button>
     <button id="btnPdf" class="primary" disabled>Download PDF</button>
   </div>
-  <div id="status">Load layout.json written by <code>test_layout</code> / <code>load_vfk</code>.</div>
+  <div id="status">Load a .vfk file, or a layout.json written by <code>load_vfk</code> / <code>test_layout</code>.</div>
   <div id="layoutView"><div class="empty" id="placeholder">The pages appear here.</div><div id="pages" hidden></div></div>
   <iframe id="pdfView" hidden title="PDF preview"></iframe>
 </main>
@@ -229,8 +235,70 @@
   const objById = (id) => (layout.objects || []).find((o) => o.id === id);
   const pageSize = (i) => layout.pages[i];
 
+  // ------------------------------------------------------------------ VFK → layout (WebAssembly)
+  // vfk2json.js (built from the C++ code with Qt for WebAssembly, the .wasm is inside)
+  // is loaded only when the first .vfk comes; a plain <script>, so it also works from file://.
+  const FILE_TYPES = [
+    { description: "VFK", accept: { "text/plain": [".vfk"] } },
+    { description: "layout.json", accept: { "application/json": [".json"] } },
+  ];
+  let converter = null;   // Promise of the module
+  function vfkConverter() {
+    if (!converter)
+      converter = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "vfk2json.js";
+        s.onload = resolve;
+        s.onerror = () => reject(new Error("vfk2json.js is missing next to layout2pdf.html " +
+          "(build it with Qt for WebAssembly – see editor/README.md – or use the web version)"));
+        document.head.appendChild(s);
+      }).then(() => {
+        const factory = window.createVfk2json || window.createQtAppInstance;
+        if (!factory) throw new Error("vfk2json.js did not define createVfk2json()");
+        return factory({ printErr: (t) => console.warn("[vfk2json]", t) });
+      });
+    converter.catch(() => { converter = null; });   // try again next time
+    return converter;
+  }
+
+  function showNotes(messages, mistakes) {
+    const ul = $("vfkNotes");
+    ul.innerHTML = "";
+    for (const m of mistakes) ul.insertAdjacentHTML("beforeend", `<li class="mistake">${esc(m)}</li>`);
+    for (const m of messages) ul.insertAdjacentHTML("beforeend", `<li>${esc(m)}</li>`);
+    ul.hidden = !ul.children.length;
+  }
+
+  async function loadVfk(file) {
+    const base = file.name.replace(/\.vfk$/i, "");
+    // the same VFK again → the C++ export keeps the pages, positions and fields edited here
+    const same = !!layout && layoutName === base + ".json";
+    if (dirty && !same && !confirm("Positions were changed and not saved. Load another VFK anyway?")) return;
+    status("Converting " + file.name + "…");
+    try {
+      const t0 = performance.now();
+      const vfk = await vfkConverter();
+      const r = vfk.convert(new Uint8Array(await file.arrayBuffer()), file.name, same ? JSON.stringify(layout) : "");
+      const messages = Array.from(r.messages || []), mistakes = Array.from(r.mistakes || []);
+      showNotes(messages, mistakes);
+      if (!r.ok) throw new Error(r.error || "conversion failed");
+      const keepDirty = same && dirty;
+      setDirty(false);
+      if (!(await loadLayout(new File([r.layout], r.name || base + ".json", { type: "application/json" }), null))) return;
+      if (keepDirty) setDirty(true);
+      status(`${file.name} → ${layout.pages.length} page(s), ${layout.objects.length} object(s) in ` +
+             `${Math.round(performance.now() - t0)} ms` + (same ? ", your changes kept" : "") +
+             (mistakes.length ? ` – ${mistakes.length} discrepancy(ies), see the list on the left.` : ". “Download PDF” for the plan."),
+             false);
+    } catch (e) {
+      console.error(e);
+      status("Cannot convert " + file.name + ": " + e.message, true);
+    }
+  }
+
   // ------------------------------------------------------------------ load
   async function loadLayout(file, handle) {
+    if (/\.vfk$/i.test(file.name)) return loadVfk(file);
     if (dirty && !confirm("Positions were changed and not saved. Load another layout anyway?")) return;
     try {
       const json = JSON.parse(await file.text());
@@ -248,6 +316,7 @@
       $("dropName").textContent = file.name;
       $("btnSave").disabled = $("btnPdf").disabled = false;
       await buildSheet();
+      return true;
     } catch (e) {
       console.error(e);
       status("Cannot read " + file.name + ": " + e.message, true);
@@ -867,12 +936,17 @@
   drop.addEventListener("click", async () => {
     if (window.showOpenFilePicker) {   // keeps a handle -> "Save" writes back to the same file
       try {
-        const [h] = await window.showOpenFilePicker({ types: [{ description: "layout.json", accept: { "application/json": [".json"] } }] });
-        loadLayout(await h.getFile(), h);
+        const [h] = await window.showOpenFilePicker({ types: FILE_TYPES });
+        const f = await h.getFile();
+        loadLayout(f, /\.vfk$/i.test(f.name) ? null : h);
       } catch (e) { if (e.name !== "AbortError") $("layoutFile").click(); }
     } else $("layoutFile").click();
   });
-  $("layoutFile").addEventListener("change", (e) => e.target.files[0] && loadLayout(e.target.files[0]));
+  $("layoutFile").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";            // choosing the same file again fires "change" again
+    if (f) loadLayout(f);
+  });
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove("over")));
   document.addEventListener("dragover", (e) => e.preventDefault());
@@ -880,7 +954,8 @@
     e.preventDefault();
     const item = e.dataTransfer.items && e.dataTransfer.items[0];
     const handle = item && item.getAsFileSystemHandle ? await item.getAsFileSystemHandle().catch(() => null) : null;
-    if (e.dataTransfer.files[0]) loadLayout(e.dataTransfer.files[0], handle && handle.kind === "file" ? handle : null);
+    const f = e.dataTransfer.files[0];
+    if (f) loadLayout(f, handle && handle.kind === "file" && !/\.vfk$/i.test(f.name) ? handle : null);
   });
 
   $("tabLayout").addEventListener("click", showLayoutTab);

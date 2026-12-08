@@ -19,7 +19,10 @@ PYBIND11_MODULE(_core, m)
 
     // std::runtime_error -> RuntimeError (pybind11 default); the wrapper
     // in __init__.py turns a missing file into FileNotFoundError first.
-    m.def("convert", &vfk2json::convert,
+    m.def("convert",
+          [](const std::filesystem::path &vfk, const std::filesystem::path &out, vfk2json::Content content) {
+              return vfk2json::convert(vfk, out, content);
+          },
           py::arg("vfk_path"), py::arg("output_dir") = std::filesystem::path(),
           py::arg("content") = vfk2json::Content::Layout,
           py::call_guard<py::gil_scoped_release>(),

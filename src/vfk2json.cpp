@@ -2,6 +2,8 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QMessageLogContext>
+#include <QtGlobal>
 #include <QString>
 #include <QStringList>
 #include <mutex>
@@ -41,6 +43,42 @@ std::string utf8(const QString &s)
     return s.toUtf8().toStdString();
 }
 
+// qWarning()/qInfo() of the parser and exporter → `messages` while it is set
+std::vector<std::string> *collected = nullptr;
+
+void collect(QtMsgType, const QMessageLogContext &, const QString &msg)
+{
+    if (collected)
+        collected->push_back(utf8(msg));
+}
+
+// installs the handler for the lifetime of the object (only with a target vector)
+class MessageCapture
+{
+public:
+    explicit MessageCapture(std::vector<std::string> *target)
+    {
+        if (!target)
+            return;
+        collected = target;
+        previous = qInstallMessageHandler(collect);
+        active = true;
+    }
+    ~MessageCapture()
+    {
+        if (!active)
+            return;
+        qInstallMessageHandler(previous);
+        collected = nullptr;
+    }
+    MessageCapture(const MessageCapture &) = delete;
+    MessageCapture &operator=(const MessageCapture &) = delete;
+
+private:
+    QtMessageHandler previous = nullptr;
+    bool active = false;
+};
+
 void load(const QString &vfk)
 {
     if (!QFileInfo(vfk).isFile())
@@ -53,7 +91,8 @@ void load(const QString &vfk)
 
 std::filesystem::path convert(const std::filesystem::path &vfkPath,
                               const std::filesystem::path &outputDir,
-                              Content content)
+                              Content content,
+                              std::vector<std::string> *messages)
 {
     const QString vfk = QFileInfo(toQString(vfkPath)).absoluteFilePath();
     const QString dir = outputDir.empty() ? QFileInfo(vfk).absolutePath()
@@ -66,6 +105,7 @@ std::filesystem::path convert(const std::filesystem::path &vfkPath,
     const QString json = QDir(dir).filePath(QFileInfo(vfk).completeBaseName() + QStringLiteral(".json"));
 
     std::lock_guard<std::mutex> guard(lock());
+    MessageCapture capture(messages);
     load(vfk);
 
     const bool ok = content == Content::Data

@@ -10,22 +10,36 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
     add_compile_options(/utf-8)
 endif()
+# WebAssembly: vfk2json::convert reports errors with exceptions → enable them
+if(EMSCRIPTEN)
+    add_compile_options(-fexceptions)
+    add_link_options(-fexceptions)
+endif()
 
 # ---------------------------------------------------------------- what to build
-# pip / scikit-build-core (SKBUILD) builds only the Python module.
-if(SKBUILD)
+# pip / scikit-build-core (SKBUILD) builds only the Python module,
+# Qt for WebAssembly (EMSCRIPTEN) only vfk2json.js for the web editor.
+if(SKBUILD OR EMSCRIPTEN)
     set(_vfk_default_targets OFF)
 else()
     set(_vfk_default_targets ON)
+endif()
+if(EMSCRIPTEN)
+    set(_vfk_default_wasm ON)
+else()
+    set(_vfk_default_wasm OFF)
 endif()
 option(VFK_BUILD_APP     "Build the load_vfk command line app"              ${_vfk_default_targets})
 option(VFK_BUILD_TESTS   "Build test_layout and register the ctest tests"   ${_vfk_default_targets})
 option(VFK_BUILD_LIBRARY "Build the shared C++ library vfk2json (+ install)" ${_vfk_default_targets})
 option(VFK_BUILD_PYTHON  "Build the Python module vfk2pdf (pybind11)"       ${SKBUILD})
+option(VFK_BUILD_WASM    "Build vfk2json.js (WebAssembly) for the web editor" ${_vfk_default_wasm})
 
 # vfk_core is linked into a shared library / Python module → PIC; export
 # only what is marked VFK2JSON_EXPORT
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(NOT EMSCRIPTEN)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
@@ -101,6 +115,29 @@ if(VFK_BUILD_PYTHON)
             LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_SOURCE_DIR}/python/vfk2pdf
             LIBRARY_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_SOURCE_DIR}/python/vfk2pdf)
     endif()
+endif()
+
+# ---------------------------------------------------------------- WebAssembly
+# Qt for WebAssembly:  <Qt>/wasm_singlethread/bin/qt-cmake -S . -B build-wasm -DQT_HOST_PATH=<Qt>/gcc_64
+#                      cmake --build build-wasm   →  build-wasm/vfk2json.js (wasm inside, works from file://)
+# Copy it next to editor/layout2pdf.html; the editor then also accepts .vfk files.
+if(VFK_BUILD_WASM)
+    if(NOT EMSCRIPTEN)
+        message(FATAL_ERROR "VFK_BUILD_WASM needs Qt for WebAssembly (configure with its qt-cmake)")
+    endif()
+    add_executable(vfk2json_wasm wasm/vfk2json_wasm.cpp src/vfk2json.cpp)
+    set_target_properties(vfk2json_wasm PROPERTIES OUTPUT_NAME vfk2json SUFFIX ".js")
+    target_compile_definitions(vfk2json_wasm PRIVATE VFK2JSON_STATIC VFK2PDF_VERSION="${PROJECT_VERSION}")
+    # Settings as link items: they come after Qt's own -s options, and for emcc the last one wins.
+    target_link_libraries(vfk2json_wasm PRIVATE vfk_core
+        -lembind
+        -sMODULARIZE=1
+        -sEXPORT_NAME=createVfk2json
+        -sSINGLE_FILE=1
+        -sENVIRONMENT=web,worker
+        -sALLOW_MEMORY_GROWTH=1
+        -sINVOKE_RUN=0
+        -sEXIT_RUNTIME=0)
 endif()
 
 # On Windows the built exes (load_vfk, test_layout) need Qt6Core.dll and the MinGW

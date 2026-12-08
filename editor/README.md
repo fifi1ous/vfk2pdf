@@ -7,6 +7,28 @@ Every object of the layout (`popis_pole`, `seznam_souradnic`, …) is drawn once
 page, embedded as a **Form XObject** and placed on the sheet. Optionally the `layout.json`
 is attached to the PDF, so the plan can be edited again later.
 
+## Loading a VFK directly
+
+Drop a `.vfk` instead of a `layout.json`: the page converts it with `vfk2json.js` – the same C++
+code as `load_vfk`, compiled to WebAssembly – and shows the layout. Nothing is uploaded.
+Dropping the same `.vfk` again re-reads it and keeps what was changed here (pages, positions,
+fields, labels). Discrepancies between the drawing and the výkaz výměr and the exporter's warnings
+are listed under the drop area. *Save layout.json* / *Download PDF* use the name of the VFK.
+
+`vfk2json.js` is not in the repository: GitHub Pages gets it from `.github/workflows/pages.yml`.
+To use the page from disk, download it from the deployed site (`…/vfk2pdf/vfk2json.js`) next to
+`layout2pdf.html`, or build it with Qt for WebAssembly (Qt 6.8 + Emscripten 3.1.56):
+
+```bash
+aqt install-qt all_os wasm 6.8.3 wasm_singlethread --autodesktop -O ~/Qt
+source <emsdk>/emsdk_env.sh                       # emsdk install/activate 3.1.56
+~/Qt/6.8.3/wasm_singlethread/bin/qt-cmake -S . -B build-wasm -DQT_HOST_PATH=$HOME/Qt/6.8.3/gcc_64
+cmake --build build-wasm && cp build-wasm/vfk2json.js editor/
+```
+
+The wasm is embedded in the .js (`SINGLE_FILE`), so it loads from `file://` too.
+Test: `python tests/test_web.py <folder with layout2pdf.html + vfk2json.js>`.
+
 ## Pages and moving objects
 
 The plan can have several pages, each A4, A3, A2 or A1, portrait or landscape (`pages` in
