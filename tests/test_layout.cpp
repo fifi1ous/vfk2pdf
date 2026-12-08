@@ -88,21 +88,24 @@ int main(int argc, char *argv[])
     // výkaz BPEJ (BDP nového stavu) jde na stránku 2 pod výkaz výměr
     const VymeryData vykaz = VfkTableBuilder::vykazVymer(ProcessVFK::getData());
     const BpejData bpej = VfkTableBuilder::vykazBpej(ProcessVFK::getData());
+    // pravidla stránek: 1 = seznam souřadnic + grafické znázornění,
+    // 2 = výkaz výměr + výkaz BPEJ + popisové pole; bez výkazů je popisové pole na stránce 1
     const bool page2 = vykaz.valid || bpej.valid;
     const QJsonArray pages = root.value(QStringLiteral("pages")).toArray();
     check(pages.size() == (page2 ? 2 : 1)
               && pages.first().toObject().value(QStringLiteral("format")).toString() == QLatin1String("A4")
               && pages.first().toObject().value(QStringLiteral("width")).toDouble() == 210.0,
-          page2 ? QStringLiteral("two pages A4 portrait (page 2 = vykaz vymer / BPEJ)")
+          page2 ? QStringLiteral("two pages A4 portrait (page 2 = vykazy + popis_pole)")
                 : QStringLiteral("one page A4 portrait"));
-    bool allOnPage0 = true;
+    bool rulesOk = true;
     for (const QJsonValue &v : objects) {
         const QString id = v.toObject().value(QStringLiteral("id")).toString();
-        const bool onPage2 = id == QLatin1String("vymery") || id == QLatin1String("bpej");
-        allOnPage0 &= v.toObject().value(QStringLiteral("page")).toInt(-1) == (onPage2 ? 1 : 0);
+        const bool onPage2 = page2 && (id == QLatin1String("vymery") || id == QLatin1String("bpej")
+                                       || id == QLatin1String("popis_pole"));
+        rulesOk &= v.toObject().value(QStringLiteral("page")).toInt(-1) == (onPage2 ? 1 : 0);
     }
-    check(allOnPage0, page2 ? QStringLiteral("every object on page 0, vymery / bpej on page 1")
-                            : QStringLiteral("every object on page 0"));
+    check(rulesOk, page2 ? QStringLiteral("seznam + drawing on page 1, vymery / bpej / popis_pole on page 2")
+                         : QStringLiteral("every object on page 1"));
     const int expectedObjects = 3 + (vykaz.valid ? 1 : 0) + (bpej.valid ? 1 : 0);
     check(objects.size() == expectedObjects,
           QStringLiteral("%1 objects (popis_pole, seznam_souradnic, graficke_znazorneni%2%3)")
@@ -236,9 +239,12 @@ int main(int argc, char *argv[])
     {
         const double gx = gz.value(QStringLiteral("x")).toDouble(), gy = gz.value(QStringLiteral("y")).toDouble();
         const double gw = gz.value(QStringLiteral("width")).toDouble(), gh = gz.value(QStringLiteral("height")).toDouble();
-        check(gx >= 0 && gy >= 0 && gx + gw <= 210.0 && gy + gh <= pp.value(QStringLiteral("y")).toDouble(),
-              QStringLiteral("drawing on the sheet, above popis_pole (scale 1:%1)")
-                  .arg(gz.value(QStringLiteral("view")).toObject().value(QStringLiteral("scale")).toInt()));
+        const bool samePage = gz.value(QStringLiteral("page")).toInt() == pp.value(QStringLiteral("page")).toInt();
+        const double bottom = samePage ? pp.value(QStringLiteral("y")).toDouble() : 297.0 - 15.0;
+        check(gx >= 0 && gy >= 0 && gx + gw <= 210.0 && gy + gh <= bottom,
+              QStringLiteral("drawing on the sheet%2 (scale 1:%1)")
+                  .arg(gz.value(QStringLiteral("view")).toObject().value(QStringLiteral("scale")).toInt())
+                  .arg(samePage ? QStringLiteral(", above popis_pole") : QString()));
     }
 
     // ---- parcelní čísla jen z výkazu výměr, červeně jen parcely jen v novém stavu
@@ -323,7 +329,7 @@ int main(int argc, char *argv[])
             if (o.value(QStringLiteral("id")).toString() == QLatin1String("seznam_souradnic"))
                 o[QStringLiteral("page")] = 1;
             if (o.value(QStringLiteral("id")).toString() == QLatin1String("popis_pole"))
-                o[QStringLiteral("page")] = 1;          // zamčený – export ho vrátí na první stránku
+                o[QStringLiteral("page")] = 0;          // zamčený – export ho dá na stránku podle pravidel
             objs.append(o);
         }
         multi[QStringLiteral("objects")] = objs;
@@ -337,11 +343,15 @@ int main(int argc, char *argv[])
               QStringLiteral("re-export keeps pages (A3 landscape, A4)"));
         check(objectById(mo, QStringLiteral("seznam_souradnic")).value(QStringLiteral("page")).toInt() == 1,
               QStringLiteral("re-export keeps seznam_souradnic on page 2"));
+        // popisové pole: s výkazy na stránce 2 (A4), bez nich na stránce 1 (A3 na šířku)
         const QJsonObject ppm = objectById(mo, QStringLiteral("popis_pole"));
-        check(ppm.value(QStringLiteral("page")).toInt() == 0
-                  && std::abs(ppm.value(QStringLiteral("x")).toDouble() + ppm.value(QStringLiteral("width")).toDouble() - (420.0 - 15.0)) < 0.01
-                  && std::abs(ppm.value(QStringLiteral("y")).toDouble() + ppm.value(QStringLiteral("height")).toDouble() - (297.0 - 15.0)) < 0.01,
-              QStringLiteral("locked popis_pole in the bottom right corner of A3 landscape"));
+        const int ppPage = page2 ? 1 : 0;
+        const double pw = page2 ? 210.0 : 420.0, ph = page2 ? 297.0 : 297.0;
+        check(ppm.value(QStringLiteral("page")).toInt() == ppPage
+                  && std::abs(ppm.value(QStringLiteral("x")).toDouble() + ppm.value(QStringLiteral("width")).toDouble() - (pw - 15.0)) < 0.01
+                  && std::abs(ppm.value(QStringLiteral("y")).toDouble() + ppm.value(QStringLiteral("height")).toDouble() - (ph - 15.0)) < 0.01,
+              QStringLiteral("locked popis_pole in the bottom right corner of page %1 (%2)")
+                  .arg(ppPage + 1).arg(page2 ? QStringLiteral("A4") : QStringLiteral("A3 landscape")));
 
         // starý layout s "sheet" a stránka objektu mimo rozsah
         QJsonObject old = moved;
@@ -355,10 +365,44 @@ int main(int argc, char *argv[])
         }
         old[QStringLiteral("objects")] = objs2;
         const QJsonObject o2 = LayoutExporter::build(ProcessVFK::getData(), values, old);
-        check(o2.value(QStringLiteral("pages")).toArray().size() == 1
+        check(o2.value(QStringLiteral("pages")).toArray().size() == (page2 ? 2 : 1)
                   && objectById(o2.value(QStringLiteral("objects")).toArray(), QStringLiteral("seznam_souradnic"))
-                             .value(QStringLiteral("page")).toInt() == 0,
-              QStringLiteral("old 'sheet' layout -> 1 page, page index clamped"));
+                             .value(QStringLiteral("page")).toInt() == (page2 ? 1 : 0),
+              QStringLiteral("old 'sheet' layout -> page for popis_pole added, page index clamped"));
+    }
+
+    // ---- kolize: na A5 se výkazy a popisové pole nevejdou na jednu stránku →
+    //      největší (popisové pole) dostane vlastní stránku
+    {
+        const QJsonObject a5{{"pages", QJsonArray{QJsonObject{{"format", "A5"}, {"orientation", "portrait"}},
+                                                    QJsonObject{{"format", "A5"}, {"orientation", "portrait"}},
+                                                    QJsonObject{{"format", "A5"}, {"orientation", "portrait"}}}}};
+        const QJsonObject c = LayoutExporter::build(ProcessVFK::getData(), values, a5);
+        const QJsonArray co = c.value(QStringLiteral("objects")).toArray();
+        auto pageOf = [&](const char *id) {
+            return objectById(co, QLatin1String(id)).value(QStringLiteral("page")).toInt(-1);
+        };
+        // každá stránka: objekty pod sebou se nepřekrývají a nepřesahují list
+        bool noOverlap = true;
+        const QJsonArray cp = c.value(QStringLiteral("pages")).toArray();
+        for (qsizetype i = 0; i < co.size(); ++i)
+            for (qsizetype j = i + 1; j < co.size(); ++j) {
+                const QJsonObject a = co.at(i).toObject(), b = co.at(j).toObject();
+                if (a.value(QStringLiteral("page")).toInt() != b.value(QStringLiteral("page")).toInt())
+                    continue;
+                const double ay = a.value(QStringLiteral("y")).toDouble(), ah = a.value(QStringLiteral("height")).toDouble();
+                const double by = b.value(QStringLiteral("y")).toDouble(), bh = b.value(QStringLiteral("height")).toDouble();
+                if (ay < by + bh - 0.01 && by < ay + ah - 0.01)
+                    noOverlap = false;
+            }
+        out << "  A5: " << cp.size() << " pages, popis_pole p" << pageOf("popis_pole") + 1
+            << ", seznam p" << pageOf("seznam_souradnic") + 1 << ", drawing p" << pageOf("graficke_znazorneni") + 1 << "\n";
+        check(noOverlap, QStringLiteral("A5: objects on one page do not overlap"));
+        // 03286: výměry 55,5 + BPEJ 25 + popisové pole 85,7 mm (+ mezery) > 180 mm výšky A5
+        if (vykaz.valid && bpej.valid)
+            check(pageOf("popis_pole") > pageOf("bpej") && pageOf("popis_pole") > pageOf("vymery")
+                      && pageOf("popis_pole") == int(cp.size()) - 1,
+                  QStringLiteral("A5: popis_pole (biggest) moved to its own last page"));
     }
 
     // ---- úpravy z editoru: vyplněné pole a posunutý popisek se při novém exportu zachovají

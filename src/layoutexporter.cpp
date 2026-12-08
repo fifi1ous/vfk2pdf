@@ -4,6 +4,7 @@
 #include <QDebug>
 #include <QFile>
 #include <QJsonDocument>
+#include <QStringList>
 #include <algorithm>
 #include <cmath>
 
@@ -447,6 +448,22 @@ QJsonObject mapSignsToJson(const MapoveZnacky &m)
     return {{"widths", widths}, {"lineTypes", lineTypes}, {"boundaries", boundaries}, {"signs", signs}};
 }
 
+// objekt při rozvržení stránek (LayoutExporter::build)
+struct LayoutItem
+{
+    QString     id;
+    QJsonObject obj;
+    double width = 0.0, height = 0.0;     // výška vč. rezervy (poznámka seznamu)
+    double defX = 0.0, defY = 0.0;        // pevná výchozí pozice z DesignConfig (0 = automaticky)
+    bool   locked  = false;
+    bool   bottom  = false;               // popisové pole – v pravém dolním rohu stránky
+    bool   drawing = false;               // grafické znázornění – vyplní volné místo
+    int    rule  = 0;                     // stránka podle pravidel: 0 = seznam + kresba, 1 = výkazy + popisové pole
+    int    order = 0;                     // pořadí v pravidlech (i pořadí stránek)
+    double x = 0.0, y = 0.0;
+    int    page = 0;
+};
+
 // stav objektu v předchozím layout.json
 struct PrevState
 {
@@ -616,160 +633,307 @@ QJsonObject LayoutExporter::build(const VfkData &data, const FieldValues &values
     const auto prev = previousPositions(previous);
     std::vector<LayoutSheet> pages = previousPages(previous, sheet);
 
-    // výkaz výměr dostane vlastní stránku (A4 na výšku), aby nezmenšil kresbu na první
-    // stránce – když ho nemá už předchozí layout a stránka 2 ještě není
-    // výkaz BPEJ jde na stejnou stránku pod výkaz výměr
-    const VymeryData vykaz = VfkTableBuilder::vykazVymer(data);
-    const BpejData bpej = VfkTableBuilder::vykazBpej(data);
-    const bool needPage2 = (vykaz.valid && !prev.contains(Vymery{}.id))
-                           || (bpej.valid && !prev.contains(Bpej{}.id));
-    if (needPage2 && pages.size() < 2)
-        pages.push_back(LayoutSheet::paper(QStringLiteral("A4"), QStringLiteral("portrait")));
-    const int lastPage = int(pages.size()) - 1;
+    // ---------------------------------------------------------------- objekty
+    // Nejdřív se postaví všechny objekty (pozice 0, 0), pak je rozvrhne
+    // rozvrhovač do stránek (viz "Rozvržení stránek" níže).
+    std::vector<LayoutItem> items;
 
-    // pozice objektu: nezamčený z předchozího layoutu (stránka oříznutá na počet
-    // stránek), jinak výchozí na první stránce
-    auto place = [&](const QString &id, bool locked, double defX, double defY) {
-        if (!locked && prev.contains(id)) {
-            PrevState p = prev.value(id);
-            p.page = std::min(p.page, lastPage);
-            return p;
-        }
-        return PrevState{defX, defY, 0};
-    };
-    // první stránka – výchozí umístění objektů se počítá na ní
-    const LayoutSheet &sheet0 = pages.front();
-
-    QJsonArray objects;
-
-    // popisové pole – v pravém dolním rohu první stránky (na A4 na výšku = dole na střed);
+    // popisové pole – v pravém dolním rohu své stránky (na A4 na výšku = dole na střed);
     // "anchor" říká editoru, ať ho při změně formátu stránky přesune do rohu
     const Popispole pp;
+    const bool ppAnchored = pp.defaultX == 0.0 && pp.defaultY == 0.0;
     {
-        const bool unset = pp.defaultX == 0.0 && pp.defaultY == 0.0;
-        const double dx = unset ? sheet0.width - sheet0.margin - pp.width : pp.defaultX;
-        const double dy = unset ? sheet0.height - sheet0.margin - pp.height : pp.defaultY;
-        const PrevState pos = place(pp.id, pp.locked, dx, dy);
-        QJsonObject o = fixedBlock(pp, fieldValues, pos.x, pos.y);
-        o[QStringLiteral("page")] = pos.page;
-        if (unset)
-            o[QStringLiteral("anchor")] = QJsonObject{
-                {"h", "right"}, {"v", "bottom"}, {"marginX", sheet0.margin}, {"marginY", sheet0.margin},
-            };
-        objects.append(o);
+        LayoutItem it;
+        it.id = pp.id;
+        it.obj = fixedBlock(pp, fieldValues, 0.0, 0.0);
+        it.width = pp.width;
+        it.height = pp.height;
+        it.defX = pp.defaultX;
+        it.defY = pp.defaultY;
+        it.locked = pp.locked;
+        it.bottom = ppAnchored;
+        it.rule = 1;
+        items.push_back(it);
     }
 
-    // seznam souřadnic – vlevo nahoře, varianta podle dat
+    // seznam souřadnic – varianta podle dat
     const SeznamSouradnicData table = VfkTableBuilder::seznamSouradnic(data);
-    double tableBottom = sheet0.margin;
-    int tablePage = 0;   // spodní hrana seznamu (odhad, poznámku zalamuje editor)
-    if (table.mereni) {
-        const SeznamSouradnicMereni d;
-        const double dx = sheet0.width - sheet0.margin - pp.width;
-        const PrevState pos = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
-                                    d.defaultY != 0.0 ? d.defaultY : sheet0.margin);
-        const double y = pos.y;
-        QJsonObject o = tableBlock(d, table, pos.x, pos.y);
-        o[QStringLiteral("page")] = pos.page;
-        tablePage = pos.page;
-        if (d.showNote) {
-            QJsonObject note = textToJson(d.note);
-            note[QStringLiteral("gap")] = d.noteGap;
-            o[QStringLiteral("note")] = note;
+    {
+        LayoutItem it;
+        it.rule = 0;
+        if (table.mereni) {
+            const SeznamSouradnicMereni d;
+            it.obj = tableBlock(d, table, 0.0, 0.0);
+            if (d.showNote) {
+                QJsonObject note = textToJson(d.note);
+                note[QStringLiteral("gap")] = d.noteGap;
+                it.obj[QStringLiteral("note")] = note;
+            }
+            // poznámku zalamuje až editor → odhad její výšky
+            it.height = it.obj.value(QStringLiteral("height")).toDouble()
+                        + (d.showNote ? d.noteGap + Grafika{}.noteReserve : 0.0);
+            it.id = d.id; it.width = d.width; it.defX = d.defaultX; it.defY = d.defaultY; it.locked = d.locked;
+        } else {
+            const SeznamSouradnic d;
+            it.obj = tableBlock(d, table, 0.0, 0.0);
+            it.height = it.obj.value(QStringLiteral("height")).toDouble();
+            it.id = d.id; it.width = d.width; it.defX = d.defaultX; it.defY = d.defaultY; it.locked = d.locked;
         }
-        tableBottom = y + o.value(QStringLiteral("height")).toDouble()
-                      + (d.showNote ? d.noteGap + Grafika{}.noteReserve : 0.0);
-        objects.append(o);
-    } else {
-        const SeznamSouradnic d;
-        const double dx = sheet0.width - sheet0.margin - pp.width;
-        const PrevState pos = place(d.id, d.locked, d.defaultX != 0.0 ? d.defaultX : dx,
-                                    d.defaultY != 0.0 ? d.defaultY : sheet0.margin);
-        const double y = pos.y;
-        QJsonObject o = tableBlock(d, table, pos.x, pos.y);
-        o[QStringLiteral("page")] = pos.page;
-        tablePage = pos.page;
-        tableBottom = y + o.value(QStringLiteral("height")).toDouble();
-        objects.append(o);
+        items.push_back(it);
     }
 
-    if (tablePage != 0)                 // seznam je na jiné stránce → celá první stránka nad popisovým polem
-        tableBottom = sheet0.margin;
-
-    // výkaz výměr – vlevo nahoře na druhé stránce (jen když se dá vytvořit)
-    const QJsonObject ppObj = objects.first().toObject();
-    double areaBottom = ppObj.value(QStringLiteral("y")).toDouble();   // spodní hrana volné plochy pro kresbu
+    // výkaz výměr (jen když se dá vytvořit)
+    const VymeryData vykaz = VfkTableBuilder::vykazVymer(data);
     for (const QString &w : vykaz.warnings)
         qWarning().noquote() << "vymery:" << w;
-    int vymeryPage = -1;          // stránka a spodní hrana výkazu výměr (pod něj jde výkaz BPEJ)
-    double vymeryBottom = 0.0;
     if (vykaz.valid) {
         const Vymery d;
-        const int vPage = std::min(1, lastPage);
-        const LayoutSheet &vs = pages[std::size_t(vPage)];
-        QJsonObject o = vymeryBlock(d, vykaz, 0.0, 0.0);
-        const double dx = d.defaultX != 0.0 ? d.defaultX : vs.width - vs.margin - d.width;
-        const double dy = d.defaultY != 0.0 ? d.defaultY : vs.margin;
-        PrevState pos = place(d.id, d.locked, dx, dy);
-        if (!prev.contains(d.id))
-            pos.page = vPage;
-        o[QStringLiteral("x")] = round2(pos.x);
-        o[QStringLiteral("y")] = round2(pos.y);
-        o[QStringLiteral("page")] = pos.page;
-        // na první stránce mezi seznamem a popisovým polem → kresba jen nad ním
-        if (pos.page == 0 && pos.y > tableBottom && pos.y < areaBottom)
-            areaBottom = pos.y;
-        vymeryPage = pos.page;
-        vymeryBottom = pos.y + o.value(QStringLiteral("height")).toDouble();
-        objects.append(o);
+        LayoutItem it;
+        it.id = d.id;
+        it.obj = vymeryBlock(d, vykaz, 0.0, 0.0);
+        it.width = d.width;
+        it.height = it.obj.value(QStringLiteral("height")).toDouble();
+        it.defX = d.defaultX; it.defY = d.defaultY; it.locked = d.locked;
+        it.rule = 1;
+        items.push_back(it);
     }
 
-    // výkaz BPEJ – pod výkazem výměr, bez něj vlevo nahoře na druhé stránce
+    // výkaz BPEJ
+    const BpejData bpej = VfkTableBuilder::vykazBpej(data);
     for (const QString &w : bpej.warnings)
         qWarning().noquote() << "bpej:" << w;
     if (bpej.valid) {
         const Bpej d;
-        const int bPage = vymeryPage >= 0 ? vymeryPage : std::min(1, lastPage);
-        const LayoutSheet &bs = pages[std::size_t(bPage)];
-        QJsonObject o = bpejBlock(d, bpej, 0.0, 0.0);
-        const double dx = d.defaultX != 0.0 ? d.defaultX : bs.width - bs.margin - d.width;
-        const double dy = d.defaultY != 0.0 ? d.defaultY
-                        : vymeryPage >= 0 ? vymeryBottom + d.gap : bs.margin;
-        PrevState pos = place(d.id, d.locked, dx, dy);
-        if (!prev.contains(d.id))
-            pos.page = bPage;
-        o[QStringLiteral("x")] = round2(pos.x);
-        o[QStringLiteral("y")] = round2(pos.y);
-        o[QStringLiteral("page")] = pos.page;
-        if (pos.page == 0 && pos.y > tableBottom && pos.y < areaBottom)
-            areaBottom = pos.y;
-        objects.append(o);
+        LayoutItem it;
+        it.id = d.id;
+        it.obj = bpejBlock(d, bpej, 0.0, 0.0);
+        it.width = d.width;
+        it.height = it.obj.value(QStringLiteral("height")).toDouble();
+        it.defX = d.defaultX; it.defY = d.defaultY; it.locked = d.locked;
+        it.rule = 1;
+        items.push_back(it);
     }
 
-    // grafické znázornění – volné místo mezi seznamem souřadnic a popisovým polem
+    // grafické znázornění – velikost (měřítko) se určí až podle volného místa
+    const Grafika g;
     const DrawingData drawing = VfkDrawingBuilder::build(data);
     for (const QString &w : drawing.warnings)
         qWarning().noquote() << "drawing:" << w;
     if (drawing.valid) {
-        const Grafika g;
-        const double ppTop = areaBottom;   // popisové pole, případně výkaz výměr nad ním
-        const double areaTop = tableBottom + g.gap;
-        const double areaW = g.maxWidth  > 0.0 ? g.maxWidth  : sheet0.width - 2.0 * sheet0.margin;
-        const double areaH = g.maxHeight > 0.0 ? g.maxHeight
-                                               : std::max(g.minHeight, ppTop - g.gap - areaTop);
-        const int scale = g.fixedScale > 0 ? g.fixedScale : chooseScale(g.scales, drawing.maxY - drawing.minY, drawing.maxX - drawing.minX,
-                                      areaW - 2.0 * g.padding, areaH - 2.0 * g.padding);
+        LayoutItem it;
+        it.id = g.id;
+        it.drawing = true;
+        it.defX = g.defaultX; it.defY = g.defaultY; it.locked = g.locked;
+        it.rule = 0;
+        items.push_back(it);
+    }
 
-        QJsonObject o = drawingBlock(g, drawing, scale, 0.0, 0.0);
-        const double w = o.value(QStringLiteral("width")).toDouble();
-        const double h = o.value(QStringLiteral("height")).toDouble();
-        // na střed volné plochy
-        const double dx = g.defaultX != 0.0 ? g.defaultX : (sheet0.width - w) / 2.0;
-        const double dy = g.defaultY != 0.0 ? g.defaultY : areaTop + std::max(0.0, (areaH - h) / 2.0);
-        const PrevState pos = place(g.id, g.locked, dx, dy);
-        o[QStringLiteral("x")] = round2(pos.x);
-        o[QStringLiteral("y")] = round2(pos.y);
-        o[QStringLiteral("page")] = pos.page;
+    // ---------------------------------------------------------------- rozvržení stránek
+    // Pravidla (výchozí umístění, když objekt nemá pozici z předchozího layoutu):
+    //   stránka 1: seznam souřadnic (nahoře), grafické znázornění (volné místo pod ním)
+    //   stránka 2: výkaz výměr, výkaz BPEJ (nahoře pod sebou), popisové pole (vpravo dole)
+    // Bez výkazu výměr i BPEJ jde popisové pole dolů na stránku 1 (jinak by bylo samo na stránce).
+    // Když se objekty jedné stránky nevejdou (kolize), dostane ten největší vlastní stránku
+    // (hned za ní, pořadí stránek = pořadí objektů v pravidlech) a zbytek se zkusí znovu.
+    const bool page2Tables = vykaz.valid || bpej.valid;
+    if (!page2Tables)
+        items.front().rule = 0;                            // popisové pole
+
+    // pořadí v pravidlech: seznam, kresba, výměry, BPEJ, popisové pole
+    auto rank = [](const LayoutItem &it) {
+        if (it.rule == 0 && it.bottom) return 2;           // popisové pole na stránce 1 až pod kresbou
+        if (it.drawing) return 1;
+        if (it.id == QLatin1String("seznam_souradnic")) return 0;
+        if (it.id == QLatin1String("vymery")) return 3;
+        if (it.id == QLatin1String("bpej")) return 4;
+        return 5;                                          // popisové pole na stránce 2
+    };
+    for (LayoutItem &it : items)
+        it.order = rank(it);
+
+    const double stackGap = Bpej{}.gap;                   // mezera mezi bloky pod sebou
+    const double alignRight = pp.width;                   // tabulky zarovnané s levou hranou popisového pole
+
+    auto sheetFor = [&](std::size_t k) {
+        if (k < pages.size())
+            return pages[k];
+        LayoutSheet s = LayoutSheet::paper(QStringLiteral("A4"), QStringLiteral("portrait"));
+        s.margin = sheet.margin;
+        return s;
+    };
+
+    // největší měřítko, při kterém se kresba vejde do w × h mm (0 = žádné)
+    const double spanY = drawing.maxY - drawing.minY, spanX = drawing.maxX - drawing.minX;
+    auto drawingScale = [&](double w, double h) {
+        if (h + 1e-6 < g.minHeight)
+            return 0;
+        auto fits = [&](int s) {
+            return spanY * 1000.0 / s <= w - 2.0 * g.padding + 1e-6
+                && spanX * 1000.0 / s <= h - 2.0 * g.padding + 1e-6;
+        };
+        if (g.fixedScale > 0)
+            return fits(g.fixedScale) ? g.fixedScale : 0;
+        for (int s : g.scales)
+            if (fits(s))
+                return s;
+        return 0;
+    };
+
+    // Rozmístí skupinu objektů na stránku `s`; vrátí, jestli se vejdou.
+    // apply = zapsat pozice (a měřítko kresby) do objektů.
+    auto arrange = [&](const std::vector<int> &group, const LayoutSheet &s, bool apply, int page) {
+        std::vector<int> ordered = group;
+        std::sort(ordered.begin(), ordered.end(),
+                  [&](int a, int b) { return items[std::size_t(a)].order < items[std::size_t(b)].order; });
+
+        int drawIdx = -1, bottomIdx = -1;
+        double y = s.margin;
+        bool anyTop = false;
+        for (int i : ordered) {
+            LayoutItem &it = items[std::size_t(i)];
+            if (it.drawing) { drawIdx = i; continue; }
+            if (it.bottom)  { bottomIdx = i; continue; }
+            if (anyTop)
+                y += stackGap;
+            if (apply) {
+                it.x = it.defX != 0.0 ? it.defX : s.width - s.margin - std::max(alignRight, it.width);
+                it.y = it.defY != 0.0 ? it.defY : y;
+                it.page = page;
+            }
+            y += it.height;
+            anyTop = true;
+        }
+
+        double bottomTop = s.height - s.margin;            // horní hrana popisového pole
+        if (bottomIdx >= 0) {
+            LayoutItem &b = items[std::size_t(bottomIdx)];
+            bottomTop -= b.height;
+            if (apply) {
+                b.x = s.width - s.margin - b.width;
+                b.y = bottomTop;
+                b.page = page;
+            }
+        }
+
+        bool fits = bottomTop + 1e-6 >= s.margin;          // popisové pole se vejde na list
+        if (drawIdx < 0) {
+            if (anyTop)
+                fits = fits && y + (bottomIdx >= 0 ? stackGap : 0.0) <= bottomTop + 1e-6;
+            else
+                fits = fits && y <= s.height - s.margin + 1e-6;
+            return fits;
+        }
+
+        const double areaTop = anyTop ? y + g.gap : s.margin;
+        const double areaBottom = bottomIdx >= 0 ? bottomTop - g.gap : s.height - s.margin;
+        const double areaW = g.maxWidth  > 0.0 ? g.maxWidth  : s.width - 2.0 * s.margin;
+        const double areaH = g.maxHeight > 0.0 ? g.maxHeight : areaBottom - areaTop;
+        int scale = drawingScale(areaW, areaH);
+        fits = fits && scale > 0;
+
+        if (apply) {
+            if (scale == 0)                                // nevejde se ani samotná → nejmenší měřítko
+                scale = g.fixedScale > 0 ? g.fixedScale
+                                         : chooseScale(g.scales, spanY, spanX,
+                                                       areaW - 2.0 * g.padding,
+                                                       std::max(g.minHeight, areaH) - 2.0 * g.padding);
+            LayoutItem &d = items[std::size_t(drawIdx)];
+            d.obj = drawingBlock(g, drawing, scale, 0.0, 0.0);
+            d.width = d.obj.value(QStringLiteral("width")).toDouble();
+            d.height = d.obj.value(QStringLiteral("height")).toDouble();
+            // na střed volné plochy
+            d.x = d.defX != 0.0 ? d.defX : (s.width - d.width) / 2.0;
+            d.y = d.defY != 0.0 ? d.defY : areaTop + std::max(0.0, (std::max(g.minHeight, areaH) - d.height) / 2.0);
+            d.page = page;
+        }
+        return fits;
+    };
+
+    // "velikost" objektu pro výběr toho, který při kolizi dostane vlastní stránku;
+    // kresba = její výška, když má celou stránku sama
+    auto sizeOf = [&](int i, const LayoutSheet &s) {
+        const LayoutItem &it = items[std::size_t(i)];
+        if (!it.drawing)
+            return it.height;
+        const double w = g.maxWidth > 0.0 ? g.maxWidth : s.width - 2.0 * s.margin;
+        const double h = g.maxHeight > 0.0 ? g.maxHeight : s.height - 2.0 * s.margin;
+        const int sc = drawingScale(w, h);
+        return sc > 0 ? spanX * 1000.0 / sc + 2.0 * g.padding : h;
+    };
+
+    std::vector<std::vector<int>> plan;                    // stránky → indexy objektů
+    for (int rule : {0, 1}) {
+        std::vector<int> group;
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (items[i].rule == rule)
+                group.push_back(int(i));
+        if (group.empty())
+            continue;
+
+        std::vector<std::vector<int>> split;               // objekty vyřazené na vlastní stránku
+        while (group.size() > 1 && !arrange(group, sheetFor(plan.size()), false, 0)) {
+            const LayoutSheet s = sheetFor(plan.size());
+            auto biggest = std::max_element(group.begin(), group.end(),
+                                            [&](int a, int b) { return sizeOf(a, s) < sizeOf(b, s); });
+            split.push_back({*biggest});
+            group.erase(biggest);
+        }
+        split.push_back(group);
+        // stránky v pořadí objektů (např. seznam, pak kresba)
+        auto first = [&](const std::vector<int> &p) {
+            int m = 1 << 20;
+            for (int i : p) m = std::min(m, items[std::size_t(i)].order);
+            return m;
+        };
+        std::sort(split.begin(), split.end(),
+                  [&](const auto &a, const auto &b) { return first(a) < first(b); });
+        for (auto &p : split)
+            plan.push_back(p);
+    }
+
+    for (std::size_t k = 0; k < plan.size(); ++k) {
+        const LayoutSheet s = sheetFor(k);
+        if (!arrange(plan[k], s, true, int(k))) {
+            QStringList ids;
+            for (int i : plan[k]) ids << items[std::size_t(i)].id;
+            qWarning().noquote() << "layout: page" << k + 1 << "(" << ids.join(QStringLiteral(", "))
+                                 << ") does not fit on" << s.format << "– bigger format or splitting needed";
+        }
+    }
+
+    // stránky: z předchozího layoutu, doplněné o A4, které rozvržení potřebuje
+    // (jen pro objekty, které se rozvrhují – ne ty s pozicí z předchozího layoutu)
+    int neededPages = 0;
+    for (const LayoutItem &it : items)
+        if (it.locked || !prev.contains(it.id))
+            neededPages = std::max(neededPages, it.page + 1);
+    while (int(pages.size()) < neededPages)
+        pages.push_back(sheetFor(pages.size()));
+    const int lastPage = int(pages.size()) - 1;
+
+    // nezamčené objekty z předchozího layoutu zůstanou, kde je uživatel nechal
+    for (LayoutItem &it : items) {
+        if (it.locked || !prev.contains(it.id))
+            continue;
+        const PrevState p = prev.value(it.id);
+        it.x = p.x;
+        it.y = p.y;
+        it.page = std::min(p.page, lastPage);
+    }
+
+    // ---------------------------------------------------------------- objekty do JSON
+    QJsonArray objects;
+    for (const LayoutItem &it : items) {
+        QJsonObject o = it.obj;
+        o[QStringLiteral("x")] = round2(it.x);
+        o[QStringLiteral("y")] = round2(it.y);
+        o[QStringLiteral("page")] = it.page;
+        if (it.id == pp.id && ppAnchored) {
+            const LayoutSheet &s = pages[std::size_t(it.page)];
+            o[QStringLiteral("anchor")] = QJsonObject{
+                {"h", "right"}, {"v", "bottom"}, {"marginX", s.margin}, {"marginY", s.margin},
+            };
+        }
         objects.append(o);
     }
 
